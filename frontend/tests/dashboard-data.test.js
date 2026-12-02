@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dailySeries, ratioPercent, analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage, safeHttpUrl } from '../src/dashboard-data.js'
+import {
+  dailySeries, ratioPercent, analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage, safeHttpUrl,
+  librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
+} from '../src/dashboard-data.js'
 
 const day = (date, values = {}) => ({ date, count: 5, repeat_ratio: 0, positive_ratio: 1, negative_ratio: 0, neutral_ratio: 0, ...values })
 const ready = () => ({ analysis_status: 'ready', window: { input_count: 5, processed_count: 5, available_count: 5 }, minimum_records: 5, generated_at: 1000, category_counts: { tools: 3, shopping: 2 }, global: { time_series: [day('2026-09-24')] }, categories: { tools: { time_series: [day('2026-09-24')] } } })
@@ -119,4 +122,31 @@ test('append rejects different snapshots, skipped pages and duplicate boundaries
 test('raw record links are restricted to HTTP(S)', () => {
   for (const value of ['javascript:alert(1)', 'data:text/html,x', 'file:///c:/test', '/relative', null]) assert.equal(safeHttpUrl(value), null)
   assert.equal(safeHttpUrl('https://example.invalid/page'), 'https://example.invalid/page')
+})
+
+test('timezone-aware dailySeries and library/history/import adapters validate contracts strictly', () => {
+  assert.equal(parseTimezoneOffsetMinutes('UTC+08:00'), 480)
+  assert.equal(parseTimezoneOffsetMinutes('UTC-05:30'), -330)
+  const localSeries = dailySeries(
+    [day('2026-09-25')],
+    { from_ts: Date.parse('2026-09-24T20:00:00Z'), to_ts: Date.parse('2026-09-24T21:00:00Z') },
+    'UTC+08:00',
+  )
+  assert.deepEqual(localSeries.dates, ['2026-09-25'])
+  assert.deepEqual(localSeries.positive, [100])
+
+  const summary = librarySummary({
+    total_count: 10, repeat_sample_count: 10, repeat_ratio: 0.25,
+    channel_counts: { ent: 2, edu: 5, news: 1, soc: 0, other: 2 }, cached: true, generated_at: 2000,
+  })
+  assert.equal(summary.repeatPercent, 25)
+  assert.equal(summary.channels.edu, 5)
+  assert.throws(() => librarySummary({ total_count: -1 }))
+
+  const history = analysisHistory({
+    total: 1, runs: [{ id: 7, day: '2026-09-25', total_count: 10, repeat_ratio: 0.5, cached: false, created_at: 3000 }],
+  })
+  assert.equal(history.runs[0].repeatPercent, 50)
+  assert.deepEqual(importAcknowledgement({ inserted: 3, duplicates: 1, failed: 0 }), { inserted: 3, duplicates: 1, failed: 0 })
+  assert.throws(() => importAcknowledgement({ inserted: -1, duplicates: 0, failed: 0 }))
 })

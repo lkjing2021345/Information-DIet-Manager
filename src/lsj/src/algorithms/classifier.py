@@ -10,16 +10,53 @@
     3. 输入为空、模型未加载或推理失败时，统一回退为 Other。
 """
 import json
-from typing import Dict, List, Optional, Tuple, Union
-
+import re
 from pathlib import Path
+from typing import Dict, List, Optional, Pattern, Tuple, Union
+
 import pandas as pd
-import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from utils.logger import setup_logger
 
 logger = setup_logger(__name__, '../../logs/classifier.log')
+
+torch = None
+AutoModelForSequenceClassification = None
+AutoTokenizer = None
+TRANSFORMERS_AVAILABLE = False
+try:
+    import torch  # type: ignore
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer  # type: ignore
+    TRANSFORMERS_AVAILABLE = True
+except Exception as _import_err:
+    logger.info("Transformer 依赖未启用，分类器默认使用本地规则路径 (%s)", type(_import_err).__name__)
+
+_SHORT_ASCII_TOKEN_RE = re.compile(r"^[a-z0-9]{1,4}$")
+_DEFAULT_RULES_CACHE: Optional[Dict[str, List[str]]] = None
+
+
+def _optional_no_grad(fn):
+    if torch is not None and callable(getattr(torch, "no_grad", None)):
+        return torch.no_grad()(fn)
+    return fn
+
+
+def _keyword_regex_fragment(keyword: str) -> str:
+    lowered = keyword.strip().lower()
+    if not lowered:
+        return ""
+    escaped = re.escape(lowered)
+    if _SHORT_ASCII_TOKEN_RE.fullmatch(lowered):
+        return rf"(?<![a-z0-9]){escaped}(?![a-z0-9])"
+    return escaped
+
+
+def _compile_category_pattern(keywords: List[str]) -> Optional[Pattern[str]]:
+    fragments = [_keyword_regex_fragment(kw) for kw in keywords if kw and str(kw).strip()]
+    fragments = [frag for frag in fragments if frag]
+    if not fragments:
+        return None
+    return re.compile("|".join(fragments), re.IGNORECASE)
 
 class ContentClassifier:
     """
@@ -48,16 +85,21 @@ class ContentClassifier:
     ):
         self.rules = keyword_dict if keyword_dict is not None else self._load_default_rules()
         self.categories = list(self.rules.keys())
+        self._compiled_rules = self._build_compiled_rules(self.rules)
 
         self.pretrained_model_name = pretrained_model_name
         self.max_length = max_length if max_length > 0 else 128
         self.inference_batch_size = inference_batch_size if inference_batch_size > 0 else 8
 
-        try:
-            self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        except Exception:
-            logger.warning("传入的 device 非法，自动回退到可用设备")
-            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if torch is not None and callable(getattr(torch, "device", None)):
+            cuda_ok = bool(getattr(getattr(torch, "cuda", None), "is_available", lambda: False)())
+            try:
+                self.device = torch.device(device or ("cuda" if cuda_ok else "cpu"))
+            except Exception:
+                logger.warning("传入的 device 非法，自动回退到可用设备")
+                self.device = torch.device("cuda" if cuda_ok else "cpu")
+        else:
+            self.device = device or "cpu"
 
         self.model = None
         self.tokenizer = None
@@ -69,8 +111,33 @@ class ContentClassifier:
 
         logger.info(f"ContentClassifier 初始化完成，设备: {self.device}")
 
+    @staticmethod
+    def _build_compiled_rules(rules: Dict[str, List[str]]) -> List[Tuple[str, Pattern[str]]]:
+        compiled: List[Tuple[str, Pattern[str]]] = []
+        for category, keywords in (rules or {}).items():
+            if not keywords:
+                continue
+            pattern = _compile_category_pattern(keywords)
+            if pattern is not None:
+                compiled.append((category, pattern))
+        return compiled
+
+    def _get_compiled_rules(self) -> List[Tuple[str, Pattern[str]]]:
+        cached = getattr(self, "_compiled_rules", None)
+        cached_source = getattr(self, "_compiled_rules_source", None)
+        current_rules = getattr(self, "rules", {}) or {}
+        if cached is None or cached_source is not current_rules:
+            cached = self._build_compiled_rules(current_rules)
+            self._compiled_rules = cached
+            self._compiled_rules_source = current_rules
+        return cached
+
     def _load_default_rules(self) -> Dict[str, List[str]]:
-        """加载默认分类规则，并将配置文件中的类别键映射为类内统一常量。"""
+        """加载默认分类规则并做模块级缓存，将配置文件中的类别键映射为类内统一常量。"""
+        global _DEFAULT_RULES_CACHE
+        if _DEFAULT_RULES_CACHE is not None:
+            return {k: list(v) for k, v in _DEFAULT_RULES_CACHE.items()}
+
         current_dir = Path(__file__).parent
         config_path = current_dir.joinpath("rules", "default_classify_rules.json")
 
@@ -90,9 +157,10 @@ class ContentClassifier:
 
             result = {}
             for key, category_const in category_mapping.items():
-                result[category_const] = raw_data.get(key, [])
+                result[category_const] = list(raw_data.get(key, []))
 
-            return result
+            _DEFAULT_RULES_CACHE = result
+            return {k: list(v) for k, v in result.items()}
 
         except FileNotFoundError:
             logger.error(f"配置文件 {config_path} 未找到，使用空规则")
@@ -144,68 +212,70 @@ class ContentClassifier:
 
     def _batch_predict_by_rules_vectorized(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        使用 pandas 向量化字符串匹配批量执行规则分类。
-
-        这样做的主要目的是减少逐行遍历带来的 Python 开销，提升大批量数据处理效率。
+        使用 pandas 向量化正则执行规则分类，严格对齐单条预测优先级：
+        1. 先按规则顺序匹配 URL（站点域名信号最稳定）；
+        2. 未命中样本再按规则顺序匹配标题；
+        3. 仍未命中且存在正文列（analysis_text / text）时，按规则顺序匹配正文。
         """
-        import re
-
         df = df.copy()
         df['category'] = None
         df['confidence'] = None
 
-        df['title'] = df['title'].fillna('')
-        df['url'] = df['url'].fillna('')
-        # 提前生成小写副本，避免在每条规则上重复做字符串转换。
-        df['title_lower'] = df['title'].str.lower()
-        df['url_lower'] = df['url'].str.lower()
+        df['title'] = df['title'].fillna('').astype(str)
+        df['url'] = df['url'].fillna('').astype(str)
+        compiled_rules = self._get_compiled_rules()
 
-        for category, keywords in self.rules.items():
-            if not keywords:
+        field_series: List[pd.Series] = [df['url'].str.lower(), df['title'].str.lower()]
+        if 'analysis_text' in df.columns:
+            field_series.append(df['analysis_text'].fillna('').astype(str).str.lower())
+        elif 'text' in df.columns:
+            field_series.append(df['text'].fillna('').astype(str).str.lower())
+
+        for series in field_series:
+            if df['category'].notna().all():
+                break
+            for category, pattern in compiled_rules:
+                unmatched = df['category'].isna()
+                if not unmatched.any():
+                    break
+                try:
+                    matched = series.loc[unmatched].str.contains(pattern, na=False, regex=True)
+                    hit_index = matched.index[matched]
+                    if len(hit_index) > 0:
+                        df.loc[hit_index, 'category'] = category
+                        df.loc[hit_index, 'confidence'] = 1.0
+                except Exception as e:
+                    logger.warning(f"类别 {category} 的规则匹配失败: {e}")
+                    continue
+
+        return df
+
+    def predict_by_rules(
+        self,
+        text: str,
+        url: Optional[str] = None,
+        body_text: Optional[str] = None,
+    ) -> Optional[str]:
+        """按“URL -> 标题 -> 可选正文”的三级顺序执行规则匹配，与批量预测保持完全一致。"""
+        compiled_rules = self._get_compiled_rules()
+        candidates = (
+            ("URL", str(url).lower() if url else ""),
+            ("标题", str(text).lower() if text else ""),
+            ("正文", str(body_text).lower() if body_text else ""),
+        )
+        for label, content in candidates:
+            if not content:
                 continue
-
-            escaped_keywords = [re.escape(kw.lower()) for kw in keywords if kw]
-            if not escaped_keywords:
-                continue
-            pattern = '|'.join(escaped_keywords)
-
-            try:
-                title_match = df['title_lower'].str.contains(pattern, case=False, na=False, regex=True)
-                url_match = df['url_lower'].str.contains(pattern, case=False, na=False, regex=True)
-                matched = title_match | url_match
-                # 仅覆盖此前尚未命中的记录，保证规则顺序就是优先级顺序。
-                need_update = matched & df['category'].isna()
-                df.loc[need_update, 'category'] = category
-                df.loc[need_update, 'confidence'] = 1.0
-            except Exception as e:
-                logger.warning(f"类别 {category} 的规则匹配失败: {e}")
-                continue
-
-        return df.drop(columns=['title_lower', 'url_lower'])
-
-    def predict_by_rules(self, text: str, url: Optional[str] = None) -> Optional[str]:
-        """按“先 URL、后标题”的顺序执行规则匹配；URL 通常更稳定，因此优先级更高。"""
-        text_lower = str(text).lower() if text else ""
-        url_lower = str(url).lower() if url else ""
-
-        if url_lower:
-            for category, keywords in self.rules.items():
-                for keyword in keywords:
-                    if keyword and keyword.lower() in url_lower:
-                        logger.info(f"URL匹配成功: '{keyword}' -> {category}")
-                        return category
-
-        if text_lower:
-            for category, keywords in self.rules.items():
-                for keyword in keywords:
-                    if keyword and keyword.lower() in text_lower:
-                        logger.info(f"标题匹配成功: '{keyword}' -> {category}")
-                        return category
+            for category, pattern in compiled_rules:
+                match = pattern.search(content)
+                if match:
+                    logger.info(f"{label}匹配成功: '{match.group(0)}' -> {category}")
+                    return category
 
         logger.debug("规则匹配失败，返回 None")
         return None
 
-    @torch.no_grad()
+    @_optional_no_grad
     def predict_texts(
         self,
         texts: List[str],
@@ -389,6 +459,10 @@ class ContentClassifier:
 
         会优先读取显式保存的 label2id / id2label；若缺失，则退回模型配置中的映射。
         """
+        if not TRANSFORMERS_AVAILABLE or AutoTokenizer is None or AutoModelForSequenceClassification is None:
+            logger.error("Transformer 依赖不可用，无法加载分类模型")
+            return False
+
         if not path:
             logger.error("模型目录路径为空")
             return False

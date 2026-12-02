@@ -85,12 +85,13 @@ Backend normalization:
 
 - `GET /items?page=1&page_size=20`
   - legacy offset pagination; each response is internally consistent, but separate pages can shift under concurrent writes
-- `GET /items?pagination=cursor&page_size=50&cursor=...`
+- `GET /items?pagination=cursor&page_size=50&cursor=...&q=&source=&channel=&from_ts=&to_ts=`
   - omit `cursor` for the first page; return `page`, `page_size`, `total`, `items`, `pagination: "cursor"`, `snapshot_at`, `has_more` and nullable `next_cursor`
+  - optional filters (`q` escaped substring across `title`/`url`/`text`, `source` in `plugin|import`, `channel`, `from_ts`, `to_ts`) apply consistently to both cursor and legacy offset modes; active filters are cryptographically bound into the cursor and changing filters mid-cursor returns `400`
   - `total` and `snapshot_at` stay fixed for the traversal; later inserts are outside its initial maximum ID and appear after refresh
   - deletion, update or restore invalidates the cursor with `409 items_snapshot_expired`; rollbacks preserve it
   - cursors are signed metadata, not credentials; restart invalidates outstanding cursors and access still requires the admin key
-  - keep page size unchanged; do not mix cursor and legacy page/limit parameters
+  - keep page size and active filters unchanged; do not mix cursor and legacy page/limit parameters
 
 Both pagination modes preserve legitimate stored `tags`/`meta` JSON values, including SQL NULL, JSON null, zero and older valid shapes. Malformed JSON, non-finite numbers (including exponent overflow), invalid UTF-8 text and more than 64 nested containers return `409` with `detail.code: "stored_item_invalid"`. A returned page fails as a whole without disclosing the invalid value or rewriting records/revisions. This is distinct from cursor expiry; a valid earlier page remains readable when only a later page contains invalid JSON. These checks do not enforce the current ingestion business schema on older records or impose a byte/RSS budget.
 
@@ -108,11 +109,12 @@ Both pagination modes preserve legitimate stored `tags`/`meta` JSON values, incl
   - the same whole-library statistics contract as `/analyze/run`; never returns a windowed full-analysis result
   - a matching cached summary retains its original generation time and does not add a history row on every poll
 
-- `GET /dashboard/visualization?days=7&from_ts=&to_ts=&limit_rows=5000&force=false`
+- `GET /dashboard/visualization?days=7&from_ts=&to_ts=&limit_rows=5000&force=false&tz_offset_minutes=`
   - on-demand visualization payload for frontend charts
   - loads raw items ordered by `(ts, id)`, runs `lsj` classify/sentiment/similarity, then independent per-metric aggregation; legacy scoring preprocessing is not used
   - `from_ts` / `to_ts` are optional Unix epoch milliseconds; if omitted, backend uses `days`
-  - `force=true` bypasses the cache; the dashboard uses it for every explicit analysis request
+  - `tz_offset_minutes` (`-840..840`) optionally aligns daily series and hourly distributions to `UTC±HH:MM` (defaults to `UTC` when omitted or `0`); caches are isolated per timezone offset
+  - `force=true` bypasses the cache; `force=false` reuses a valid schema-v3 cache snapshot when available
   - cache keys carry visualization schema version 3, resolved time boundaries, database identity/revision and maximum ID; only ready results without warnings are reusable
   - a moving window or changed dataset cannot reuse an old key; a cache hit retains its original generation timestamp
   - creation and publication check the destructive-data revision inside write transactions; deletion/restore during computation returns `409 analysis_snapshot_expired` without republishing old results

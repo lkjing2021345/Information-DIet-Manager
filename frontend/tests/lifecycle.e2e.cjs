@@ -665,6 +665,44 @@ async function run() {
   await page.unroute(api + '/items?**');
   await page.getByTestId('admin-key').fill(admin); await page.getByTestId('connect').click();
   await until(async () => await savedTotal.textContent() === '0' && !(await page.getByTestId('refresh-records').isDisabled()), 'reconnection before unmount');
+
+  // Verify newly wired console capabilities against the real protected API:
+  // health indicator, incremental CSV import, server-side search/filter,
+  // library summary, run history, and dataset export.
+  await until(async () => (await page.getByTestId('service-health').textContent()).includes('服务在线'), 'service health online');
+  const csvPath = path.join(temp, 'console-import.csv');
+  fs.writeFileSync(csvPath, [
+    'url,title,text,ts,source,channel',
+    `https://example.invalid/import-alpha,Quantum Rust Architecture,Deep systems notes,${Date.now() - 2000},import,edu`,
+    `https://example.invalid/import-beta,Cyber Synth Music,Ambient wave mix,${Date.now() - 1000},import,ent`,
+  ].join('\n'), 'utf8');
+  await page.getByTestId('import-file').setInputFiles(csvPath);
+  await page.getByTestId('import-submit').click();
+  await until(async () => await savedTotal.textContent() === '2'
+    && (await page.getByTestId('data-result').textContent()).includes('新增 2 条'), 'incremental CSV import');
+  await page.getByTestId('records-query').fill('Quantum Rust');
+  await page.getByTestId('records-source').selectOption('import');
+  await page.getByTestId('apply-filter').click();
+  await until(async () => await savedTotal.textContent() === '1', 'server-side record filter');
+  await page.getByTestId('clear-filter').click();
+  await until(async () => await savedTotal.textContent() === '2', 'filter reset');
+  assert.equal((await fetch(api + '/analyze/run', { method: 'POST', headers })).status, 200);
+  await page.getByTestId('run-summary').click();
+  await until(async () => (await page.getByTestId('library-summary').textContent()).includes('2'), 'library summary loaded');
+  await page.getByTestId('load-history').click();
+  await until(async () => (await page.getByTestId('analysis-history').textContent()).includes('#'), 'analysis history loaded');
+  await page.getByTestId('export-view').selectOption('analysis');
+  await page.getByTestId('export-format').selectOption('csv');
+  const exportDownloadPromise = page.waitForEvent('download');
+  await page.getByTestId('export-download').click();
+  const exportDownload = await exportDownloadPromise, exportedCsvPath = path.join(temp, 'exported.csv');
+  await exportDownload.saveAs(exportedCsvPath);
+  const exportedCsv = fs.readFileSync(exportedCsvPath, 'utf8');
+  assert.ok(exportedCsv.includes('Quantum Rust Architecture') && !exportedCsv.includes(admin));
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByTestId('delete-all').click();
+  await until(async () => await savedTotal.textContent() === '0' && !(await page.getByTestId('refresh-records').isDisabled()), 'cleanup after console E2E');
+  pass('incremental import, server-side search filter, library summary, history and dataset export succeed end-to-end');
   let releaseUnmountResponse, unmountResponseFinished = false;
   await page.route(recordsFirstPage, async route => {
     const response = await route.fetch();

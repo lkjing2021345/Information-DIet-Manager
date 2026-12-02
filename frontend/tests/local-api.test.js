@@ -64,3 +64,23 @@ test('a non-JSON conflict remains a bounded HTTP error', async () => {
   await api.pair(key)
   await assert.rejects(api.get('/items'), { message: 'HTTP_409' })
 })
+
+test('health probe checks /health without credentials and FormData uploads omit JSON content-type', async () => {
+  const seen = []
+  const api = createLocalApi('http://localhost:8000', async (url, options) => {
+    seen.push({ url, options })
+    if (url.endsWith('/health')) return ok({ status: 'ok' })
+    if (url.endsWith('/session')) return ok({ role: 'admin' })
+    return ok({ inserted: 1, duplicates: 0, failed: 0 })
+  })
+  assert.equal(await api.health(), true)
+  assert.equal(seen[0].options.headers, undefined)
+  await api.pair(key)
+  const form = new FormData()
+  form.append('file', new Blob(['url,title,ts,source\n'], { type: 'text/csv' }), 'sample.csv')
+  const res = await api.post('/import', form)
+  assert.deepEqual(res.data, { inserted: 1, duplicates: 0, failed: 0 })
+  assert.equal(seen[2].options.body, form)
+  assert.equal(seen[2].options.headers['Content-Type'], undefined)
+  assert.equal(seen[2].options.headers.Authorization, 'Bearer ' + key)
+})

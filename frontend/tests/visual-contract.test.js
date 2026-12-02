@@ -146,7 +146,14 @@ test('the record drawer stays on the right with the original glass overlay and t
 
 test('interface and data-management controls stay inside the original settings panel', () => {
   const settings = oneClass(root, 'settings-panel')
-  for (const id of ['admin-key', 'connect', 'disconnect', 'backup', 'restore-file', 'restore', 'delete-all']) {
+  const controls = [
+    'admin-key', 'connect', 'disconnect', 'check-health',
+    'analysis-days', 'analysis-timezone', 'analysis-cache-mode', 'run-summary', 'load-history',
+    'import-file', 'import-submit', 'export-view', 'export-format', 'export-download',
+    'records-query', 'records-source', 'apply-filter', 'clear-filter',
+    'backup', 'restore-file', 'restore', 'delete-all',
+  ]
+  for (const id of controls) {
     const matches = walk(root).filter(node => attr(node, 'data-testid') === id)
     assert.equal(matches.length, 1, `Expected the ${id} interface control`)
     assert.ok(walk(settings).includes(matches[0]), `${id} must not add a new card to the original homepage`)

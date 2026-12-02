@@ -7,6 +7,7 @@ import io
 import ipaddress
 import json
 import math
+import os
 import re
 import struct
 import sys
@@ -358,6 +359,15 @@ def _default_visualization_payload() -> Dict[str, Any]:
     }
 
 
+def _format_timezone_label(tz_offset_minutes: Optional[int]) -> str:
+    offset = 0 if tz_offset_minutes is None else int(tz_offset_minutes)
+    if offset == 0:
+        return "UTC"
+    sign = "+" if offset > 0 else "-"
+    hours, minutes = divmod(abs(offset), 60)
+    return f"UTC{sign}{hours:02d}:{minutes:02d}"
+
+
 def _default_visualization_result(
     *,
     from_ts: Optional[int],
@@ -366,6 +376,7 @@ def _default_visualization_result(
     input_count: int = 0,
     generated_at: Optional[int] = None,
     pipeline_warning: Optional[str] = None,
+    tz_offset_minutes: Optional[int] = None,
 ) -> Dict[str, Any]:
     aliases = {
         key: alias for key, alias in sorted(CATEGORY_ALIAS_MAP.items(), key=lambda item: item[0])
@@ -383,7 +394,7 @@ def _default_visualization_result(
         "category_counts": {},
         "analysis_status": "not_computed",
         "minimum_records": MIN_VIS_RECORDS,
-        "date_timezone": "UTC",
+        "date_timezone": _format_timezone_label(tz_offset_minutes),
         "pipeline_warning": pipeline_warning,
         "generated_at": generated_at if generated_at is not None else _now_ms(),
     }
@@ -416,8 +427,16 @@ def _execute_lsj_pipeline(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
         df = _prepare_analysis_dataframe(rows)
 
-        classifier = ContentClassifier()
+        classifier_model = (os.environ.get("IDM_CLASSIFIER_MODEL_PATH") or "").strip() or None
+        sentiment_model = (os.environ.get("IDM_SENTIMENT_MODEL_PATH") or "").strip() or None
+
+        classifier = ContentClassifier(model_path=None)
+        if classifier_model and classifier.load_model(classifier_model) is not True:
+            raise RuntimeError("Configured classifier model could not be loaded")
+
         sentiment = SentimentAnalyzer()
+        if sentiment_model and sentiment.load_model(sentiment_model) is not True:
+            raise RuntimeError("Configured sentiment model could not be loaded")
         similarity = SimilarityAnalyzer()
         evaluator = InformationQualityEvaluator(
             sentiment_analyzer=sentiment,
@@ -457,12 +476,15 @@ def _build_visualization_result(
     from_ts: Optional[int],
     to_ts: Optional[int],
     limit_rows: int,
+    tz_offset_minutes: Optional[int] = None,
 ) -> Dict[str, Any]:
+    resolved_offset = 0 if tz_offset_minutes is None else int(tz_offset_minutes)
     base = _default_visualization_result(
         from_ts=from_ts,
         to_ts=to_ts,
         limit_rows=limit_rows,
         input_count=len(rows),
+        tz_offset_minutes=resolved_offset,
     )
     if not rows:
         base["analysis_status"] = "empty"
@@ -487,7 +509,8 @@ def _build_visualization_result(
                 or df3["ts"].tolist() != [r["ts"] for r in rows]):
             raise ValueError("Pipeline record alignment changed")
         metrics = build_visualization_metrics(
-            df3, repeat_threshold=DEFAULT_REPEAT_THRESHOLD, category_aliases=CATEGORY_ALIAS_MAP,
+            df3, repeat_threshold=DEFAULT_REPEAT_THRESHOLD,
+            category_aliases=CATEGORY_ALIAS_MAP, tz_offset_minutes=resolved_offset,
         )
     except Exception:
         # Do not turn a failed metric computation into zeroes or a successful chart.
@@ -930,15 +953,17 @@ def _valid_visualization_series(value: Any, *, maximum: int, first_date: str, la
 
 def _valid_visualization_cache(
     payload: Dict[str, Any], *, from_ts: int, to_ts: int, limit_rows: int,
-    input_count: int, available_count: int,
+    input_count: int, available_count: int, tz_offset_minutes: Optional[int] = None,
 ) -> bool:
     """Only reuse structurally complete schema-v3 chart results for this snapshot.
 
     This is a cache boundary, not a historical migration or model-quality check.
     Invalid rows remain in history and the existing analysis path recomputes.
     """
+    resolved_offset = 0 if tz_offset_minutes is None else int(tz_offset_minutes)
+    expected_tz = _format_timezone_label(resolved_offset)
     if (payload.get("analysis_status") != "ready" or payload.get("pipeline_warning")
-            or input_count < MIN_VIS_RECORDS or payload.get("date_timezone") != "UTC"
+            or input_count < MIN_VIS_RECORDS or payload.get("date_timezone") != expected_tz
             or type(payload.get("minimum_records")) is not int
             or payload["minimum_records"] != MIN_VIS_RECORDS
             or not _cache_count(payload.get("generated_at"), MAX_INGEST_TS)
@@ -968,8 +993,9 @@ def _valid_visualization_cache(
             or sum(counts.values()) != coverage["category_count"]):
         return False
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    first_date = (epoch + timedelta(milliseconds=from_ts)).date().isoformat()
-    last_date = (epoch + timedelta(milliseconds=to_ts)).date().isoformat()
+    target_tz = timezone.utc if resolved_offset == 0 else timezone(timedelta(minutes=resolved_offset))
+    first_date = (epoch + timedelta(milliseconds=from_ts)).astimezone(target_tz).date().isoformat()
+    last_date = (epoch + timedelta(milliseconds=to_ts)).astimezone(target_tz).date().isoformat()
     series = charts.get("time_series")
     if not _valid_visualization_series(series, maximum=input_count, first_date=first_date, last_date=last_date):
         return False
@@ -1287,6 +1313,63 @@ def _read_stored_item_json(value: Any) -> Any:
         }) from None
 
 
+def _validate_filter_text(value: Optional[str], label: str) -> Optional[str]:
+    if value is None:
+        return None
+    if any(0xD800 <= ord(ch) <= 0xDFFF or ch == "\x00" for ch in value):
+        raise HTTPException(400, detail=f"Invalid {label} parameter.")
+    cleaned = value.strip()
+    if not cleaned:
+        raise HTTPException(400, detail=f"{label} cannot be blank.")
+    return cleaned
+
+
+def _build_items_filter(
+    *,
+    q: Optional[str],
+    source: Optional[str],
+    channel: Optional[str],
+    from_ts: Optional[int],
+    to_ts: Optional[int],
+) -> Tuple[str, Tuple[Any, ...], Optional[str]]:
+    if from_ts is not None and to_ts is not None and from_ts > to_ts:
+        raise HTTPException(400, detail="from_ts cannot be greater than to_ts")
+    q_clean = _validate_filter_text(q, "q")
+    channel_clean = _validate_filter_text(channel, "channel")
+    if channel_clean is not None:
+        channel_clean = channel_clean.lower()
+
+    clauses: List[str] = ["1=1"]
+    params: List[Any] = []
+    active: Dict[str, Any] = {}
+
+    if q_clean is not None:
+        escaped = q_clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like_pattern = f"%{escaped}%"
+        clauses.append("(title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR COALESCE(text, '') LIKE ? ESCAPE '\\')")
+        params.extend((like_pattern, like_pattern, like_pattern))
+        active["q"] = q_clean
+    if source is not None:
+        clauses.append("source = ?")
+        params.append(source)
+        active["source"] = source
+    if channel_clean is not None:
+        clauses.append("LOWER(TRIM(COALESCE(channel, ''))) = ?")
+        params.append(channel_clean)
+        active["channel"] = channel_clean
+    if from_ts is not None:
+        clauses.append("ts >= ?")
+        params.append(from_ts)
+        active["from_ts"] = from_ts
+    if to_ts is not None:
+        clauses.append("ts <= ?")
+        params.append(to_ts)
+        active["to_ts"] = to_ts
+
+    filter_hash = _stable_hash_payload(active) if active else None
+    return " AND ".join(clauses), tuple(params), filter_hash
+
+
 @app.get("/items")
 def list_items(
     page: int = Query(1, ge=1),
@@ -1294,25 +1377,38 @@ def list_items(
     limit: Optional[int] = Query(None, ge=1, le=200),
     pagination: str = Query("offset", pattern="^(offset|cursor)$"),
     cursor: Optional[str] = Query(None, min_length=1, max_length=2048),
+    q: Optional[str] = Query(None, min_length=1, max_length=200),
+    source: Optional[str] = Query(None, pattern="^(plugin|import)$"),
+    channel: Optional[str] = Query(None, min_length=1, max_length=32),
+    from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
 ) -> Dict[str, Any]:
     if cursor is not None and pagination != "cursor":
         raise HTTPException(400, detail="A cursor requires pagination=cursor.")
     if pagination == "cursor" and (page != 1 or limit is not None):
         raise HTTPException(400, detail="Cursor pagination uses page_size and cursor only.")
+    where_sql, where_params, filter_hash = _build_items_filter(
+        q=q, source=source, channel=channel, from_ts=from_ts, to_ts=to_ts,
+    )
     if limit is not None:
         page_size = limit
     offset = (page - 1) * page_size
     with get_conn() as conn:
         conn.execute("BEGIN")
         if pagination == "cursor":
-            rows, metadata = read_cursor_page(conn, page_size=page_size, cursor=cursor)
+            rows, metadata = read_cursor_page(
+                conn, page_size=page_size, cursor=cursor,
+                where_sql=where_sql, where_params=where_params, filter_hash=filter_hash,
+            )
         else:
             # Legacy page-number clients retain their contract, but each count
             # and page now share a SQLite snapshot within this request.
-            total = conn.execute("SELECT COUNT(*) AS cnt FROM items").fetchone()["cnt"]
+            total = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM items WHERE {where_sql}", where_params
+            ).fetchone()["cnt"]
             rows = conn.execute(
-                "SELECT * FROM items ORDER BY id DESC LIMIT ? OFFSET ?",
-                (page_size, min(offset, 2**63 - 1)),
+                f"SELECT * FROM items WHERE {where_sql} ORDER BY id DESC LIMIT ? OFFSET ?",
+                (*where_params, page_size, min(offset, 2**63 - 1)),
             ).fetchall()
             metadata = {"page": page, "page_size": page_size, "total": total}
     items: List[Dict[str, Any]] = []
@@ -1758,14 +1854,16 @@ async def dashboard_visualization(
     to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     limit_rows: int = Query(5000, ge=1, le=50000),
     force: bool = Query(False),
+    tz_offset_minutes: Optional[int] = Query(None, ge=-840, le=840),
 ) -> Dict[str, Any]:
     return await run_owned_sync(
         _dashboard_visualization_snapshot, days=days, from_ts=from_ts,
         to_ts=to_ts, limit_rows=limit_rows, force=force,
+        tz_offset_minutes=tz_offset_minutes,
     )
 
 
-def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force):
+def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force, tz_offset_minutes=None):
     if from_ts is not None and to_ts is not None and from_ts > to_ts:
         raise HTTPException(
             status_code=400, detail="from_ts cannot be greater than to_ts"
@@ -1801,6 +1899,7 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
             limit_rows=limit_rows,
         )
         input_count = len(rows)
+        resolved_offset = 0 if tz_offset_minutes is None else int(tz_offset_minutes)
         job_key = {
             "days": days,
             "from_ts": resolved_from_ts,
@@ -1811,6 +1910,8 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
             "data_revision": revision,
             "max_id": int(item_state["max_id"]),
         }
+        if resolved_offset != 0:
+            job_key["tz_offset_minutes"] = resolved_offset
         input_hash = _stable_hash_payload(job_key)
 
     # Release the read snapshot before writing job/cache metadata.
@@ -1832,6 +1933,7 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
                 if _valid_visualization_cache(
                     cached_payload, from_ts=resolved_from_ts, to_ts=resolved_to_ts,
                     limit_rows=limit_rows, input_count=input_count, available_count=int(available_count),
+                    tz_offset_minutes=resolved_offset,
                 ):
                     reused_from_job_id = int(cached["id"])
                     cached_result = {
@@ -1889,6 +1991,7 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
         from_ts=resolved_from_ts,
         to_ts=resolved_to_ts,
         limit_rows=limit_rows,
+        tz_offset_minutes=resolved_offset,
     )
     payload["window"]["available_count"] = int(available_count)
     payload["window"]["truncated"] = available_count > len(rows)

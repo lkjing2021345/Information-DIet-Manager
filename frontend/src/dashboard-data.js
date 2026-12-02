@@ -1,10 +1,27 @@
 // Boundary between API payloads and chart values. Missing measurements stay null.
 export const CATEGORY_KEYS = ['entertainment', 'learning', 'news', 'social', 'shopping', 'tools', 'other']
+export const CHANNEL_KEYS = ['ent', 'edu', 'news', 'soc', 'other']
+export const SIMILARITY_BINS = ['0.0-0.2', '0.2-0.4', '0.4-0.6', '0.6-0.8', '0.8-1.0']
 
 export function ratioPercent(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
     ? Math.round(value * 1000000) / 10000
     : null
+}
+
+export function parseTimezoneOffsetMinutes(label = 'UTC') {
+  if (label === 'UTC' || label === undefined || label === null) return 0
+  if (typeof label !== 'string') return 0
+  const match = /^UTC([+-])(\d{2}):(\d{2})$/.exec(label)
+  if (!match) return 0
+  const sign = match[1] === '+' ? 1 : -1
+  const total = Number(match[2]) * 60 + Number(match[3])
+  return total <= 840 ? sign * total : 0
+}
+
+function shiftedIsoDate(epochMs, offsetMinutes = 0) {
+  if (!Number.isFinite(epochMs)) return null
+  return new Date(epochMs + offsetMinutes * 60000).toISOString().slice(0, 10)
 }
 
 function dateNumber(value) {
@@ -13,13 +30,14 @@ function dateNumber(value) {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value ? ms : null
 }
 
-export function dailySeries(rows = [], window = {}) {
+export function dailySeries(rows = [], window = {}, dateTimezone = 'UTC') {
+  const offsetMinutes = parseTimezoneOffsetMinutes(dateTimezone)
   const byDate = new Map(rows.filter(row => dateNumber(row.date) !== null).map(row => [row.date, row]))
   const suppliedDates = [...byDate.keys()].sort()
-  const start = Number.isFinite(window.from_ts) ? dateNumber(new Date(window.from_ts).toISOString().slice(0, 10)) : dateNumber(suppliedDates[0])
-  const end = Number.isFinite(window.to_ts) ? dateNumber(new Date(window.to_ts).toISOString().slice(0, 10)) : dateNumber(suppliedDates.at(-1))
+  const start = Number.isFinite(window.from_ts) ? dateNumber(shiftedIsoDate(window.from_ts, offsetMinutes)) : dateNumber(suppliedDates[0])
+  const end = Number.isFinite(window.to_ts) ? dateNumber(shiftedIsoDate(window.to_ts, offsetMinutes)) : dateNumber(suppliedDates.at(-1))
   const dates = []
-  if (start !== null && end !== null && end >= start && end - start <= 91 * 86400000) {
+  if (start !== null && end !== null && end >= start && end - start <= 92 * 86400000) {
     for (let day = start; day <= end; day += 86400000) dates.push(new Date(day).toISOString().slice(0, 10))
   }
   const result = { dates, repeat: [], positive: [], neutral: [], negative: [] }
@@ -38,7 +56,11 @@ export function dailySeries(rows = [], window = {}) {
 }
 
 export function emptyAnalysis(status = 'not_requested') {
-  return { status, window: {}, generatedAt: null, minimumRecords: null, counts: {}, series: {}, coverage: null, warning: false }
+  return {
+    status, window: {}, generatedAt: null, minimumRecords: null, counts: {}, series: {},
+    coverage: null, warning: false, dateTimezone: 'UTC', cached: false, reusedFromJobId: null,
+    hourlyDistribution: {}, similarityHistogram: {}, sentimentDistribution: {},
+  }
 }
 
 export function analysisSnapshot(payload) {
@@ -46,10 +68,14 @@ export function analysisSnapshot(payload) {
   if (!payload || !statuses.includes(payload.analysis_status) || !payload.window) {
     throw new Error('Unsupported analysis response')
   }
+  const dateTimezone = typeof payload.date_timezone === 'string' && /^UTC([+-]\d{2}:\d{2})?$/.test(payload.date_timezone)
+    ? payload.date_timezone : 'UTC'
   const snapshot = {
     ...emptyAnalysis(payload.analysis_status), window: { ...payload.window },
     generatedAt: payload.generated_at, minimumRecords: payload.minimum_records,
-    warning: Boolean(payload.pipeline_warning),
+    warning: Boolean(payload.pipeline_warning), dateTimezone,
+    cached: Boolean(payload.cached),
+    reusedFromJobId: Number.isSafeInteger(payload.reused_from_job_id) ? payload.reused_from_job_id : null,
   }
   if (Object.hasOwn(payload, 'coverage')) {
     const coverage = payload.coverage
@@ -72,11 +98,89 @@ export function analysisSnapshot(payload) {
     if (!Number.isInteger(count) || count < 0) throw new Error('Invalid category count')
     snapshot.counts[key] = count
   }
-  snapshot.series.global = dailySeries(payload.global.time_series, payload.window)
+  snapshot.series.global = dailySeries(payload.global.time_series, payload.window, dateTimezone)
   for (const [key, category] of Object.entries(payload.categories || {})) {
-    snapshot.series[key] = dailySeries(category.time_series, payload.window)
+    snapshot.series[key] = dailySeries(category.time_series, payload.window, dateTimezone)
+  }
+  if (payload.global?.hourly_distribution && typeof payload.global.hourly_distribution === 'object' && !Array.isArray(payload.global.hourly_distribution)) {
+    for (const [hourKey, count] of Object.entries(payload.global.hourly_distribution)) {
+      const hour = Number(hourKey)
+      if (Number.isInteger(hour) && hour >= 0 && hour <= 23 && Number.isSafeInteger(count) && count >= 0) {
+        snapshot.hourlyDistribution[String(hour)] = count
+      }
+    }
+  }
+  if (payload.global?.similarity_histogram && typeof payload.global.similarity_histogram === 'object' && !Array.isArray(payload.global.similarity_histogram)) {
+    for (const bin of SIMILARITY_BINS) {
+      const count = payload.global.similarity_histogram[bin]
+      if (Number.isSafeInteger(count) && count >= 0) snapshot.similarityHistogram[bin] = count
+    }
+  }
+  if (payload.global?.sentiment_distribution && typeof payload.global.sentiment_distribution === 'object' && !Array.isArray(payload.global.sentiment_distribution)) {
+    for (const key of ['positive', 'neutral', 'negative']) {
+      const pct = ratioPercent(payload.global.sentiment_distribution[key])
+      if (pct !== null) snapshot.sentimentDistribution[key] = pct
+    }
   }
   return snapshot
+}
+
+export function librarySummary(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !Number.isSafeInteger(payload.total_count) || payload.total_count < 0
+    || !Number.isSafeInteger(payload.repeat_sample_count) || payload.repeat_sample_count < 0
+    || payload.repeat_sample_count > payload.total_count
+    || !payload.channel_counts || typeof payload.channel_counts !== 'object' || Array.isArray(payload.channel_counts)) {
+    throw new Error('Invalid library summary response')
+  }
+  const channels = {}
+  for (const key of CHANNEL_KEYS) {
+    const count = payload.channel_counts[key] ?? 0
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid channel count')
+    channels[key] = count
+  }
+  const repeatPercent = payload.repeat_ratio === null ? null : ratioPercent(payload.repeat_ratio)
+  if (payload.repeat_ratio !== null && repeatPercent === null) throw new Error('Invalid summary repeat ratio')
+  return {
+    totalCount: payload.total_count,
+    repeatSampleCount: payload.repeat_sample_count,
+    repeatPercent,
+    channels,
+    cached: Boolean(payload.cached),
+    generatedAt: Number.isSafeInteger(payload.generated_at) ? payload.generated_at : null,
+  }
+}
+
+export function analysisHistory(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !Number.isSafeInteger(payload.total) || payload.total < 0
+    || !Array.isArray(payload.runs)) {
+    throw new Error('Invalid analysis history response')
+  }
+  const runs = payload.runs.map(run => {
+    if (!run || typeof run !== 'object' || !Number.isSafeInteger(run.id)
+      || typeof run.day !== 'string' || !Number.isSafeInteger(run.total_count) || run.total_count < 0) {
+      throw new Error('Invalid analysis history row')
+    }
+    const repeatPercent = run.repeat_ratio === null || run.repeat_ratio === undefined ? null : ratioPercent(run.repeat_ratio)
+    return {
+      id: run.id,
+      day: run.day,
+      totalCount: run.total_count,
+      repeatPercent,
+      cached: Boolean(run.cached),
+      createdAt: Number.isSafeInteger(run.created_at) ? run.created_at : null,
+    }
+  })
+  return { total: payload.total, runs }
+}
+
+export function importAcknowledgement(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !['inserted', 'duplicates', 'failed'].every(key => Number.isSafeInteger(payload[key]) && payload[key] >= 0)) {
+    throw new Error('Invalid import acknowledgement')
+  }
+  return { inserted: payload.inserted, duplicates: payload.duplicates, failed: payload.failed }
 }
 
 export function recordsPage(payload) {

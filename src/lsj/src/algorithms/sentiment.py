@@ -29,6 +29,7 @@ from utils.logger import setup_logger
 # 初始化日志器
 logger = setup_logger(__name__, "../../logs/sentiment.log")
 MODEL_API_VERSION = "1.0"
+_YAML_DICT_PROCESS_CACHE: Dict[str, Dict[str, Any]] = {}
 # ==================== 判断依赖是否存在 ====================
 def _pkg_exists(name: str) -> bool:
     """判断某个包是否可被导入"""
@@ -451,7 +452,12 @@ class SentimentAnalyzer:
         elif isinstance(self.diction, str):
             try:
                 if self.diction.lower().endswith((".yaml", ".yml")):
-                    loaded = ct.read_yaml_dict(self.diction)
+                    if self.diction in _YAML_DICT_PROCESS_CACHE:
+                        loaded = _YAML_DICT_PROCESS_CACHE[self.diction]
+                    else:
+                        loaded = ct.read_yaml_dict(self.diction)
+                        if isinstance(loaded, dict):
+                            _YAML_DICT_PROCESS_CACHE[self.diction] = loaded
                 else:
                     logger.warning("diction 建议使用内置 yaml 名或 yaml 文件路径")
                     loaded = None
