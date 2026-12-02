@@ -1,8 +1,8 @@
 {
   "Social": ["qq.com", "微信", "zhihu.com", "知乎", "百度贴吧", "weibo.com", "微博",
              "抖音", "小红书", "快手", "陌陌", "探探", "豆瓣", "领英", "脉脉",
-             "朋友圈", "群聊", "论坛", "社区", "gmail.com", "mail.google.com",
-             "instagram", "facebook.com", "twitter.com", "telegram", "discord", "reddit.com"],
+             "朋友圈", "群聊", "论坛", "社区",
+             "instagram", "facebook.com", "twitter.com", "x.com", "telegram", "discord", "reddit.com"],
 
   "Learning": ["github.com", "luogu.com.cn", "luogu.com", "oi-wiki.org", "leetcode.com",
                "stackoverflow.com", "csdn.net", "wikipedia.org", "coursera.org",
@@ -21,6 +21,7 @@
            "热点", "突发", "早报", "晚报", "新浪", "澎湃", "今日头条", "bbc", "cnn", "环球时报",
            "参考消息"],
   "Tools": ["google.com/search", "baidu.com", "bing.com", "translate.google.com",
+            "gmail.com", "mail.google.com", "outlook.live.com", "mail.qq.com", "mail.163.com",
             "icloud.com", "jetbrains.com", "sogou.com",
             "翻译", "网盘", "邮箱", "地图", "计算器", "天气", "日历", "时钟", "闹钟", "记事本",
             "便签", "录音", "截图", "压缩", "解压", "PDF", "格式转换", "搜索"],

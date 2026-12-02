@@ -1,5 +1,19 @@
-import * as echarts from 'echarts'
+import { init as initChart, use as registerECharts, graphic } from 'echarts/core'
+import { PieChart, GraphChart, LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent, LegendComponent, GraphicComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import { CATEGORY_KEYS } from './dashboard-data.js'
+
+registerECharts([
+  PieChart,
+  GraphChart,
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  GraphicComponent,
+  CanvasRenderer,
+])
 
 // Original chart styling: 4d0bcd9. Values always come from one validated
 // analysis snapshot; these edges describe statistical groupings, not knowledge
@@ -142,7 +156,7 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
       showSymbol: true, showAllSymbol: true, symbolSize: 6,
       lineStyle: { color: settings.themeColor, width: 4, shadowColor: settings.themeColor, shadowBlur: 15 },
       itemStyle: { color: settings.themeColor, borderWidth: 2, borderColor: '#fff' },
-      areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: `${settings.themeColor}90` }, { offset: 1, color: 'transparent' }]) },
+      areaStyle: { color: new graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: `${settings.themeColor}90` }, { offset: 1, color: 'transparent' }]) },
     }] : [],
   }
   const hasSentiment = ['positive', 'neutral', 'negative'].some(metric => data[metric].some(value => value !== null))
@@ -167,7 +181,7 @@ export function createCyberCharts(elements, onSelect = () => {}) {
   }
   const charts = {}
   try {
-    for (const name of names) charts[name] = echarts.init(elements[name])
+    for (const name of names) charts[name] = initChart(elements[name])
   } catch (error) {
     for (const chart of Object.values(charts)) chart.dispose()
     throw error

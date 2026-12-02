@@ -26,6 +26,7 @@ from utils.logger import setup_logger
 
 
 logger = setup_logger(__name__, "../../logs/similarity.log")
+_STOPWORDS_FILE_CACHE: Dict[str, Set[str]] = {}
 
 
 class SimilarityAnalyzer:
@@ -98,11 +99,16 @@ class SimilarityAnalyzer:
             logger.warning(f"停用词文件不存在: {self.stopwords_path}")
             return set()
 
+        resolved_key = str(Path(self.stopwords_path).resolve())
+        if resolved_key in _STOPWORDS_FILE_CACHE:
+            return set(_STOPWORDS_FILE_CACHE[resolved_key])
+
         try:
             with open(self.stopwords_path, "r", encoding="utf-8") as f:
                 stopwords = {line.strip() for line in f if line.strip()}
+            _STOPWORDS_FILE_CACHE[resolved_key] = stopwords
             logger.info(f"加载停用词 {len(stopwords)} 个")
-            return stopwords
+            return set(stopwords)
         except Exception as e:
             logger.error(f"加载停用词失败: {e}")
             return set()

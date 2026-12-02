@@ -1,7 +1,7 @@
 """Measured dashboard statistics, independent of the experimental scoring engine.
 
 Rows arrive in (epoch milliseconds, item id) order. A similarity belongs to its
-later row, even across a UTC date or category boundary. Filtering for a category
+later row, even across a calendar date or category boundary. Filtering for a category
 never creates new pairs. Missing measurements do not become zero or remove a
 record from unrelated statistics.
 """
@@ -89,6 +89,7 @@ def _daily_rows(rows: list[dict[str, Any]], repeat_threshold: float) -> list[dic
 def build_visualization_metrics(
     df: Any, *, repeat_threshold: float = 0.85,
     category_aliases: Mapping[str, str] | None = None,
+    tz_offset_minutes: int = 0,
 ) -> dict[str, Any]:
     """Aggregate a pipeline DataFrame; never invoke models or legacy score logic.
 
@@ -98,6 +99,9 @@ def build_visualization_metrics(
     """
     if finite_metric(repeat_threshold, 0, 1) is None:
         raise ValueError("repeat_threshold must be finite and between 0 and 1")
+    if type(tz_offset_minutes) is not int or not -840 <= tz_offset_minutes <= 840:
+        raise ValueError("tz_offset_minutes must be an integer between -840 and 840")
+    target_tz = timezone.utc if tz_offset_minutes == 0 else timezone(timedelta(minutes=tz_offset_minutes))
     aliases = CATEGORY_ALIASES if category_aliases is None else category_aliases
     rows = []
     for index, source in enumerate(df.to_dict("records")):
@@ -107,8 +111,9 @@ def build_visualization_metrics(
         sentiment = _label(source.get("sentiment"), SENTIMENTS)
         if "sentiment_valid" in source and source["sentiment_valid"] is not True:
             sentiment = None
+        utc_dt = _utc_time(source)
         rows.append({
-            "time": _utc_time(source),
+            "time": utc_dt.astimezone(target_tz) if utc_dt is not None else None,
             "category": _label(source.get("category"), aliases),
             "sentiment": sentiment, "similarity": similarity,
             "polarity": finite_metric(source.get("polarity"), -1, 1)

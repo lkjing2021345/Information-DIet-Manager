@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 
@@ -13,6 +14,7 @@ from fastapi import HTTPException
 # A restart intentionally invalidates outstanding cursors. No server-side cursor
 # registry or long-lived SQLite transaction is held between HTTP requests.
 _SIGNING_KEY = secrets.token_bytes(32)
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 
 def _expired() -> HTTPException:
@@ -41,7 +43,8 @@ def _decode(cursor: str) -> dict:
     try:
         state = json.loads(payload)
         numeric = ("upper", "before", "revision", "total", "page", "page_size", "snapshot_at")
-        if not isinstance(state, dict) or set(state) != {*numeric, "database"}:
+        base_keys = {*numeric, "database"}
+        if not isinstance(state, dict) or set(state) not in (base_keys, {*base_keys, "filter"}):
             raise ValueError
         if any(type(state[key]) is not int or not 0 <= state[key] <= 2**63 - 1 for key in numeric):
             raise ValueError
@@ -50,34 +53,66 @@ def _decode(cursor: str) -> dict:
             raise ValueError
         if not isinstance(state["database"], str) or len(state["database"]) != 32:
             raise ValueError
+        if "filter" in state and (not isinstance(state["filter"], str) or not _HEX64_RE.fullmatch(state["filter"])):
+            raise ValueError
         return state
     except (ValueError, TypeError, KeyError):
         raise HTTPException(400, detail="Invalid record cursor.") from None
 
 
-def read_cursor_page(conn, *, page_size: int, cursor: str | None) -> tuple[list, dict]:
+def read_cursor_page(
+    conn,
+    *,
+    page_size: int,
+    cursor: str | None,
+    where_sql: str = "1=1",
+    where_params: tuple = (),
+    filter_hash: str | None = None,
+) -> tuple[list, dict]:
     """Call within one read transaction, including the revision/count/rows reads.
 
     Inserts after the first page are outside its upper ID boundary. Deletion or
     update invalidates the snapshot through transactional database triggers.
     """
     current = conn.execute("SELECT database_id, revision FROM items_revision WHERE singleton = 1").fetchone()
+    filtered = filter_hash is not None
     if cursor is None:
-        summary = conn.execute("SELECT COUNT(*) AS total, COALESCE(MAX(id), 0) AS upper_id FROM items").fetchone()
+        if filtered:
+            summary = conn.execute(
+                f"SELECT COUNT(*) AS total, COALESCE(MAX(id), 0) AS upper_id FROM items WHERE {where_sql}",
+                where_params,
+            ).fetchone()
+        else:
+            summary = conn.execute("SELECT COUNT(*) AS total, COALESCE(MAX(id), 0) AS upper_id FROM items").fetchone()
         state = {"upper": summary["upper_id"], "before": summary["upper_id"],
                  "revision": current["revision"], "database": current["database_id"],
                  "total": summary["total"], "page": 1, "page_size": page_size,
                  "snapshot_at": time.time_ns() // 1_000_000}
-        rows = conn.execute("SELECT * FROM items WHERE id <= ? ORDER BY id DESC LIMIT ?",
-                            (state["upper"], page_size + 1)).fetchall()
+        if filtered:
+            state["filter"] = filter_hash
+            rows = conn.execute(
+                f"SELECT * FROM items WHERE ({where_sql}) AND id <= ? ORDER BY id DESC LIMIT ?",
+                (*where_params, state["upper"], page_size + 1),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM items WHERE id <= ? ORDER BY id DESC LIMIT ?",
+                                (state["upper"], page_size + 1)).fetchall()
     else:
         state = _decode(cursor)
+        if state.get("filter") != filter_hash:
+            raise HTTPException(400, detail="Keep item filters unchanged while using a cursor.")
         if state["revision"] != current["revision"] or state["database"] != current["database_id"]:
             raise _expired()
         if state["page_size"] != page_size:
             raise HTTPException(400, detail="Keep page_size unchanged while using a cursor.")
-        rows = conn.execute("SELECT * FROM items WHERE id <= ? AND id < ? ORDER BY id DESC LIMIT ?",
-                            (state["upper"], state["before"], page_size + 1)).fetchall()
+        if filtered:
+            rows = conn.execute(
+                f"SELECT * FROM items WHERE ({where_sql}) AND id <= ? AND id < ? ORDER BY id DESC LIMIT ?",
+                (*where_params, state["upper"], state["before"], page_size + 1),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM items WHERE id <= ? AND id < ? ORDER BY id DESC LIMIT ?",
+                                (state["upper"], state["before"], page_size + 1)).fetchall()
     has_more = len(rows) > page_size
     rows = rows[:page_size]
     next_cursor = _encode({**state, "before": rows[-1]["id"], "page": state["page"] + 1}) if has_more else None

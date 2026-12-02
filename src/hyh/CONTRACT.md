@@ -67,6 +67,7 @@ Backend normalization:
 ### 3.1 Ingestion
 - `POST /collect`
   - body: single `IngestItem`
+  - the stored URL is sanitized at the service boundary by removing userinfo, fragments and common credential-bearing query parameters; remaining query parameters retain their page identity
   - successful response is exactly one of `{"inserted": 1, "duplicates": 0, "failed": 0}` or `{"inserted": 0, "duplicates": 1, "failed": 0}`
   - acknowledgement is returned only after the database transaction commits; storage errors must not be acknowledged as success
   - retry after a lost response is safe under the existing normalized-URL unique constraint: a previously committed page returns `duplicates: 1`
@@ -78,17 +79,19 @@ Backend normalization:
 - `POST /import`
   - body: `multipart/form-data` file (`csv/json/jsonl`)
   - response: `{"inserted": n, "duplicates": m, "failed": k}`
+  - successfully stored URLs use the same service-boundary sanitization as `/collect`
   - each parsed item uses the same field limits; invalid items contribute to `failed`. The import parser retains its legacy conversion of textual timestamps before model validation
   - a storage failure rolls back the entire insert transaction, including earlier valid rows and their embeddings; it does not return a partial-success acknowledgement
 
 - `GET /items?page=1&page_size=20`
   - legacy offset pagination; each response is internally consistent, but separate pages can shift under concurrent writes
-- `GET /items?pagination=cursor&page_size=50&cursor=...`
+- `GET /items?pagination=cursor&page_size=50&cursor=...&q=&source=&channel=&from_ts=&to_ts=`
   - omit `cursor` for the first page; return `page`, `page_size`, `total`, `items`, `pagination: "cursor"`, `snapshot_at`, `has_more` and nullable `next_cursor`
+  - optional filters (`q` escaped substring across `title`/`url`/`text`, `source` in `plugin|import`, `channel`, `from_ts`, `to_ts`) apply consistently to both cursor and legacy offset modes; active filters are cryptographically bound into the cursor and changing filters mid-cursor returns `400`
   - `total` and `snapshot_at` stay fixed for the traversal; later inserts are outside its initial maximum ID and appear after refresh
   - deletion, update or restore invalidates the cursor with `409 items_snapshot_expired`; rollbacks preserve it
   - cursors are signed metadata, not credentials; restart invalidates outstanding cursors and access still requires the admin key
-  - keep page size unchanged; do not mix cursor and legacy page/limit parameters
+  - keep page size and active filters unchanged; do not mix cursor and legacy page/limit parameters
 
 Both pagination modes preserve legitimate stored `tags`/`meta` JSON values, including SQL NULL, JSON null, zero and older valid shapes. Malformed JSON, non-finite numbers (including exponent overflow), invalid UTF-8 text and more than 64 nested containers return `409` with `detail.code: "stored_item_invalid"`. A returned page fails as a whole without disclosing the invalid value or rewriting records/revisions. This is distinct from cursor expiry; a valid earlier page remains readable when only a later page contains invalid JSON. These checks do not enforce the current ingestion business schema on older records or impose a byte/RSS budget.
 
@@ -106,14 +109,16 @@ Both pagination modes preserve legitimate stored `tags`/`meta` JSON values, incl
   - the same whole-library statistics contract as `/analyze/run`; never returns a windowed full-analysis result
   - a matching cached summary retains its original generation time and does not add a history row on every poll
 
-- `GET /dashboard/visualization?days=7&from_ts=&to_ts=&limit_rows=5000&force=false`
+- `GET /dashboard/visualization?days=7&from_ts=&to_ts=&limit_rows=5000&force=false&tz_offset_minutes=`
   - on-demand visualization payload for frontend charts
   - loads raw items ordered by `(ts, id)`, runs `lsj` classify/sentiment/similarity, then independent per-metric aggregation; legacy scoring preprocessing is not used
   - `from_ts` / `to_ts` are optional Unix epoch milliseconds; if omitted, backend uses `days`
-  - `force=true` bypasses the cache; the dashboard uses it for every explicit analysis request
+  - `tz_offset_minutes` (`-840..840`) optionally aligns daily series and hourly distributions to `UTC±HH:MM` (defaults to `UTC` when omitted or `0`); caches are isolated per timezone offset
+  - `force=true` bypasses the cache; `force=false` reuses a valid schema-v3 cache snapshot when available
   - cache keys carry visualization schema version 3, resolved time boundaries, database identity/revision and maximum ID; only ready results without warnings are reusable
   - a moving window or changed dataset cannot reuse an old key; a cache hit retains its original generation timestamp
   - creation and publication check the destructive-data revision inside write transactions; deletion/restore during computation returns `409 analysis_snapshot_expired` without republishing old results
+  - cache hits return `cached: true` and `reused_from_job_id`; the same cache metadata is persisted in the new `analysis_jobs.result_payload` and returned by the corresponding job/result reads
   - response shape:
     - `window`
       - `from_ts`, `to_ts`, `limit_rows`, `input_count`
@@ -171,6 +176,7 @@ Both pagination modes preserve legitimate stored `tags`/`meta` JSON values, incl
     - `analysis_jobs` (job lifecycle)
   - returns `statistics_scope: "analysis_window"`, `statistics_version: 2`, `analysis_status: "ready" | "empty"` and the requested `window`; it never overwrites whole-library statistics
   - returns `experimental: true` and an `experimental_notice`; embedded legacy score/health-like fields are informational research output only and must not be presented as a health, psychological, personality, or diagnostic assessment
+  - cache hits return top-level `cached: true` and `reused_from_job_id`; the embedded analytical `result` remains the original payload for backward compatibility, and the new job stores that same analytical payload
   - top-level `comparison_count`, `sentiment_count` and `polarity_count` expose each metric's valid denominator; the first page has no predecessor, invalid/out-of-range measurements and invalid flags are excluded, and empty denominators produce null
   - top-level `repeat_metric: "legacy_adjacent_text_similarity_threshold_fraction"` uses valid original adjacent comparisons; the embedded quick/full scoring reports remain experimental legacy outputs with their own preprocessing, not independently validated measurements
   - unavailable dependencies/pipeline return 503, incomplete samples return 422, and unexpected failures return 500; each has a safe fixed message, failed status and `job_id`, without fabricated neutral measurements or raw exception details
