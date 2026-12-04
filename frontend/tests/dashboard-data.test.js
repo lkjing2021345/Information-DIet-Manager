@@ -4,6 +4,7 @@ import {
   dailySeries, ratioPercent, analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage, safeHttpUrl,
   librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
   formatDwellDuration, attentionSummary, rankedSearchResults, similarItemsList,
+  inferenceEngineStatus, reindexAcknowledgement,
 } from '../src/dashboard-data.js'
 
 const day = (date, values = {}) => ({ date, count: 5, repeat_ratio: 0, positive_ratio: 1, negative_ratio: 0, neutral_ratio: 0, ...values })
@@ -176,4 +177,16 @@ test('attentionSummary, formatDwellDuration, rankedSearchResults and similarItem
   assert.equal(ranked.total, 1)
   const sim = similarItemsList({ item_id: 1, items: [{ id: 2, title: 'Tokio', similarity_score: 0.81 }] })
   assert.equal(sim.items.length, 1)
+
+  const inf = inferenceEngineStatus({
+    onnxruntime_installed: true,
+    embedding: { backend: 'onnxruntime', model: 'onnx:bge-micro-zh-int8:64', dim: 64, total_items: 10, indexed_active_model: 8, needs_reindex: 2 },
+    analysis: { classifier_backend: 'onnxruntime', sentiment_backend: 'onnxruntime', experimental: true },
+  })
+  assert.equal(inf.onnxInstalled, true)
+  assert.equal(inf.needsReindex, 2)
+  assert.throws(() => inferenceEngineStatus({ onnxruntime_installed: 'yes' }))
+
+  const reidx = reindexAcknowledgement({ reindexed: 2, remaining: 0, model: 'hybrid-concept-v2', dim: 256 })
+  assert.equal(reidx.reindexed, 2)
 })

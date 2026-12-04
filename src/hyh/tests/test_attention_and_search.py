@@ -214,7 +214,8 @@ def test_fts5_cjk_trigram_hybrid_semantic_search_and_deletion_purge(client):
         headers={**ADMIN, "X-IDM-Confirm": "delete-record"},
     )
     assert deleted.status_code == 200
-    assert not sidecar.exists()
+    assert sidecar.exists()
+    assert "红烧肉".encode("utf-8") not in sidecar.read_bytes()
 
     after_search = client.get("/items/search", headers=ADMIN, params={"q": "红烧肉食谱", "mode": "hybrid"}).json()
     assert after_search["total"] == 0

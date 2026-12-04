@@ -196,25 +196,32 @@ test('content script reports active dwell and scroll depth on visibility hide af
     },
   };
   class Clock extends Date { static now() { return now; } }
+  let intervalFn = null;
   vm.runInNewContext(source('content.js'), {
     chrome, location, document, navigator: { language: 'en' }, Date: Clock, URL,
     window: win,
     MutationObserver: class { observe() {} },
     setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
-    clearTimeout: id => timers.delete(id), setInterval() {},
+    clearTimeout: id => timers.delete(id),
+    setInterval: fn => { intervalFn = fn; },
   });
   now += 301;
   for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
   await tick();
-  // User scrolls further and reads actively for 35 seconds before hiding tab
+  // User scrolls and reads actively in visible window for 31s -> live heartbeat fires
   win.scrollY = 1000;
   winListeners.scroll();
-  now += 35000;
+  now += 31000;
+  intervalFn();
+  await tick();
+  const heartbeatVisits = requests.filter(r => r.type === 'RECORD_VISIT');
+  assert.equal(heartbeatVisits.length, 1);
+  assert.equal(heartbeatVisits[0].payload.activeDwellMs, 31000);
+  assert.equal(heartbeatVisits[0].payload.maxScrollPct, 90);
+  // Hiding + pagehide with zero further elapsed dwell does not send duplicate telemetry
   document.visibilityState = 'hidden';
   docListeners.visibilitychange();
+  winListeners.pagehide();
   await tick();
-  const visitMsg = requests.find(r => r.type === 'RECORD_VISIT');
-  assert.ok(visitMsg);
-  assert.equal(visitMsg.payload.activeDwellMs, 35000);
-  assert.equal(visitMsg.payload.maxScrollPct, 90);
+  assert.equal(requests.filter(r => r.type === 'RECORD_VISIT').length, 1);
 });

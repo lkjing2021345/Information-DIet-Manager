@@ -705,6 +705,10 @@ async function run() {
   await page.getByTestId('delete-record-id').selectOption(alphaId);
   await page.getByTestId('find-similar').click();
   await until(async () => (await page.getByTestId('similar-records').textContent()).includes('Quantum Rust'), 'similar records loaded');
+  await page.getByTestId('check-inference').click();
+  await until(async () => (await page.getByTestId('inference-status').textContent()).includes('hybrid-concept-v2'), 'inference status loaded');
+  await page.getByTestId('reindex-embeddings').click();
+  await until(async () => (await page.getByTestId('data-result').textContent()).includes('256d'), 'embeddings reindex completed');
   await page.getByTestId('load-history').click();
   await until(async () => (await page.getByTestId('analysis-history').textContent()).includes('#'), 'analysis history loaded');
   await page.getByTestId('export-view').selectOption('analysis');

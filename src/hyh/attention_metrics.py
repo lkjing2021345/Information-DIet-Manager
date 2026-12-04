@@ -198,34 +198,32 @@ def build_attention_summary(
             "top_pages": [],
         }
 
-    # Hourly visits via integer millisecond offset math in SQLite (handles negative modulo cleanly)
+    # Pure covering-index scan on idx_page_visits_visited_at (FK ON DELETE CASCADE keeps item_id valid)
     offset_ms = int(tz_offset_minutes) * 60_000
     hour_rows = conn.execute(
         """
         SELECT
-            ((((v.visited_at + ?) / 3600000) % 24) + 24) % 24 AS hr,
+            ((((visited_at + ?) / 3600000) % 24) + 24) % 24 AS hr,
             COUNT(*) AS cnt
-        FROM page_visits AS v
-        INNER JOIN items AS i ON i.id = v.item_id
-        WHERE v.visited_at >= ? AND v.visited_at <= ?
+        FROM page_visits
+        WHERE visited_at >= ? AND visited_at <= ?
         GROUP BY hr
         """,
         (offset_ms, from_ts, to_ts),
     ).fetchall()
     hourly_visits = {str(int(r["hr"])): int(r["cnt"]) for r in hour_rows}
 
-    # Unique pages & revisit pages in C
+    # Covering-index scan on idx_page_visits_item_id / idx_page_visits_visited_at without items join
     page_counts = conn.execute(
         """
         SELECT
             COUNT(*) AS unique_pages,
             COALESCE(SUM(CASE WHEN visit_count >= 2 THEN 1 ELSE 0 END), 0) AS revisit_pages
         FROM (
-            SELECT v.item_id, COUNT(*) AS visit_count
-            FROM page_visits AS v
-            INNER JOIN items AS i ON i.id = v.item_id
-            WHERE v.visited_at >= ? AND v.visited_at <= ?
-            GROUP BY v.item_id
+            SELECT item_id, COUNT(*) AS visit_count
+            FROM page_visits
+            WHERE visited_at >= ? AND visited_at <= ?
+            GROUP BY item_id
         )
         """,
         (from_ts, to_ts),

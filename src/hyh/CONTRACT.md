@@ -102,9 +102,13 @@ Backend normalization:
   - optional filters (`q` escaped substring across `title`/`url`/`text` pre-filtered via a derived `<db>.fts5` trigram/bigram index, `source` in `plugin|import`, `channel`, `from_ts`, `to_ts`) apply consistently to both cursor and legacy offset modes; active filters are cryptographically bound into the cursor and changing filters mid-cursor returns `400`
   - when `include_attention=true`, each returned item includes `attention: {visit_count, total_dwell_ms, max_scroll_pct, last_visited_at}` aggregated from `page_visits`
 - `GET /items/search?q=...&mode=hybrid|fts|semantic&limit=20&source=&channel=&from_ts=&to_ts=&include_attention=true`
-  - ranked retrieval combining derived SQLite FTS5 BM25 (`fts`), 128-d local char-gram vector cosine similarity (`semantic`), or Reciprocal Rank Fusion (`hybrid`), returning `search_meta` (`score`, `fts_score`, `semantic_score`, `match_type`) per item
+  - ranked retrieval combining derived SQLite FTS5 BM25 (`fts`), local semantic vector cosine similarity (`semantic` using active ONNX Runtime embedder or built-in 256-d `hybrid-concept-v2`), or Reciprocal Rank Fusion (`hybrid`), returning `embedding_model` and `search_meta` (`score`, `fts_score`, `semantic_score`, `match_type`) per item
 - `GET /items/{item_id}/similar?limit=5`
   - returns `{item_id, items}` with the top semantically similar saved pages (`similarity_score`), or `404` if `item_id` does not exist
+- `GET /inference/status`
+  - returns local inference capabilities (`onnxruntime_installed`, `onnx_providers`, `fast_tokenizer_installed`), active embedding engine/model/dimension & stale count (`needs_reindex`), and experimental classifier/sentiment backend status without exposing filesystem paths
+- `POST /embeddings/reindex?force=false&limit=5000`
+  - batch-recomputes missing or stale item embeddings under the currently active embedder (`onnxruntime` or `hybrid-concept-v2`) and refreshes the in-memory vector search cache
 - `GET /dashboard/attention?days=7&from_ts=&to_ts=&tz_offset_minutes=`
   - aggregates `page_visits` joined with `items` over the requested window: `unique_pages`, `total_visits`, `revisit_pages`, `total_dwell_ms`, `measured_visits`, nullable `avg_dwell_ms`, `deep_visits` (`>= 120000 ms`), `skim_visits` (`< 15000 ms`), nullable `deep_visit_ratio`, `rapid_switch_pairs` (`< 20000 ms` gap), nullable `rapid_switch_ratio`, `channel_dwell_ms`, `channel_visits`, `hourly_visits`, and `top_pages`
   - `total` and `snapshot_at` stay fixed for the traversal; later inserts are outside its initial maximum ID and appear after refresh

@@ -117,8 +117,11 @@ def _prepare_item(raw: Dict[str, Any]) -> IngestItem:
 
 
 def _embedding_input_text(title: Optional[str], text: Optional[str]) -> str:
-    base = _clean_optional_str(text) or _clean_optional_str(title) or ""
-    normalized = normalize_text("", base)
+    clean_title = _clean_optional_str(title) or ""
+    clean_body = _clean_optional_str(text) or ""
+    if clean_body == clean_title:
+        clean_body = ""
+    normalized = normalize_text(clean_title, clean_body)
     return _truncate_text(normalized, max_len=MAX_TEXT_LEN) or ""
 
 

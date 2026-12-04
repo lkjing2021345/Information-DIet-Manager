@@ -2,6 +2,7 @@
   'use strict';
   let lastAcknowledged = '', acknowledgedUrl = '', acknowledgedTs = 0;
   let visibleSince = 0, accumulatedDwellMs = 0, maxScrollPct = null;
+  let lastFlushedDwellMs = 0, lastFlushedScrollPct = null, lastFlushedAt = 0;
   let busy = false, pending = false, timer = null, firstScheduled = 0;
   let lastAttempt = 0, retryDelay = 5000, observedUrl = location.href;
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -50,7 +51,10 @@
       visibleSince = (!resetSession && document.visibilityState === 'visible') ? now : 0;
     }
     const dwell = Math.min(86400000, Math.trunc(accumulatedDwellMs));
-    if (dwell >= 1000) {
+    if (dwell >= 1000 && (dwell > lastFlushedDwellMs || maxScrollPct !== lastFlushedScrollPct)) {
+      lastFlushedDwellMs = dwell;
+      lastFlushedScrollPct = maxScrollPct;
+      lastFlushedAt = now;
       message({
         type: 'RECORD_VISIT',
         payload: { url: acknowledgedUrl, visitedAt: acknowledgedTs, activeDwellMs: dwell, maxScrollPct },
@@ -58,6 +62,7 @@
     }
     if (resetSession) {
       acknowledgedTs = 0; visibleSince = 0; accumulatedDwellMs = 0; maxScrollPct = null;
+      lastFlushedDwellMs = 0; lastFlushedScrollPct = null; lastFlushedAt = 0;
     }
   }
   function schedule(delay = 1200) {
@@ -109,6 +114,9 @@
           visibleSince = document.visibilityState === 'visible' ? Date.now() : 0;
           accumulatedDwellMs = 0;
           maxScrollPct = currentScrollPct();
+          lastFlushedDwellMs = 0;
+          lastFlushedScrollPct = null;
+          lastFlushedAt = Date.now();
         }
         retryDelay = 5000;
       } else retry = !['disabled', 'filtered', 'invalid_record', 'invalid_url'].includes(response?.reason);
@@ -148,6 +156,13 @@
       if (acknowledgedUrl && cleanUrl(location.href) !== acknowledgedUrl) flushVisitTelemetry(true);
       observedUrl = location.href;
       if (document.visibilityState === 'visible') schedule(300);
+    } else if (
+      document.visibilityState === 'visible'
+      && acknowledgedUrl
+      && cleanUrl(location.href) === acknowledgedUrl
+      && Date.now() - lastFlushedAt >= 30000
+    ) {
+      flushVisitTelemetry(false);
     }
   }, 1000);
   schedule(300);

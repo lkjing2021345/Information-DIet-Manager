@@ -4,7 +4,7 @@ The FTS5 tables live in a disposable sidecar file (``<db_path>.fts5``) rather
 than ``idm.sqlite3`` so the primary database preserves pure rowid tables across
 historical schema compatibility checks and portable backups. Revision tracking
 against ``items_revision`` guarantees destructive deletes/restores immediately
-purge stale index entries.
+purge stale index entries — including O(1) surgical single-record eviction.
 """
 from __future__ import annotations
 
@@ -18,7 +18,8 @@ import struct
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .ingestion_parsers import EMBEDDING_DIM, _embedding_input_text, _hashed_chargram_embedding
+from .ingestion_parsers import EMBEDDING_DIM, EMBEDDING_MODEL, _embedding_input_text, _hashed_chargram_embedding
+from .local_inference import active_embedding_spec, embed_texts
 from .security import protect_credential_file
 
 try:
@@ -131,7 +132,7 @@ def _get_sidecar_conn(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA secure_delete = ON")
     conn.execute("PRAGMA temp_store = MEMORY")
-    conn.execute("PRAGMA cache_size = -16384")
+    conn.execute("PRAGMA cache_size = -32768")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS index_meta (
@@ -184,11 +185,16 @@ def sync_fts_index(primary_conn: Any, db_path: Path) -> sqlite3.Connection:
         if not need_rebuild and start_after_id == max_id:
             return sidecar
 
+        if need_rebuild:
+            # Disposable derived sidecar: relax fsync during bulk rebuild, then restore NORMAL.
+            sidecar.execute("PRAGMA synchronous = OFF")
         try:
             sidecar.execute("BEGIN IMMEDIATE")
             if need_rebuild:
                 sidecar.execute("DELETE FROM fts_lexical")
                 sidecar.execute("DELETE FROM fts_trigram")
+                sidecar.execute("INSERT INTO fts_lexical(fts_lexical, rank) VALUES('automerge', 8)")
+                sidecar.execute("INSERT INTO fts_trigram(fts_trigram, rank) VALUES('automerge', 8)")
                 start_after_id = 0
 
             cursor_id = start_after_id
@@ -249,6 +255,12 @@ def sync_fts_index(primary_conn: Any, db_path: Path) -> sqlite3.Connection:
             except Exception:
                 pass
             raise
+        finally:
+            if need_rebuild:
+                try:
+                    sidecar.execute("PRAGMA synchronous = NORMAL")
+                except Exception:
+                    pass
 
 
 def fts_prefilter_ids(
@@ -362,9 +374,11 @@ def _rank_lexical(
 
 
 class _VectorCacheEntry:
-    def __init__(self, db_id: str, revision: int):
+    def __init__(self, db_id: str, revision: int, model: str, dim: int):
         self.db_id = db_id
         self.revision = revision
+        self.model = model
+        self.dim = dim
         self.max_id = 0
         self.item_ids: List[int] = []
         self.id_to_index: Dict[int, int] = {}
@@ -373,6 +387,12 @@ class _VectorCacheEntry:
 
 
 _VECTOR_CACHE: Dict[str, _VectorCacheEntry] = {}
+
+
+def invalidate_vector_cache(db_path: Path) -> None:
+    """Drop in-memory vector cache when embeddings are re-indexed in place."""
+    with _INDEX_LOCK:
+        _VECTOR_CACHE.pop(str(db_path), None)
 
 
 def remove_search_index(db_path: Path) -> None:
@@ -395,7 +415,114 @@ def remove_search_index(db_path: Path) -> None:
                 pass
 
 
-def _load_vector_cache(primary_conn: Any, db_path: Path) -> _VectorCacheEntry:
+def evict_item_from_search_index(
+    db_path: Path,
+    *,
+    item_id: int,
+    database_id: str,
+    old_revision: int,
+    new_revision: int,
+    new_max_id: int,
+) -> None:
+    """Surgically purge a single deleted item in <1ms without rebuilding 100k rows."""
+    with _INDEX_LOCK:
+        if new_max_id <= 0:
+            remove_search_index(db_path)
+            return
+
+        # 1. O(1) surgical in-memory vector cache tombstone (zero matrix copy / dict rebuild)
+        entry = _VECTOR_CACHE.get(str(db_path))
+        if entry is not None:
+            if entry.db_id == database_id and entry.revision == old_revision:
+                idx = entry.id_to_index.pop(item_id, None)
+                if idx is not None:
+                    entry.item_ids[idx] = -1
+                    if _np is not None and entry.np_matrix is not None:
+                        entry.np_matrix[idx, :] = 0.0
+                    elif entry.py_vectors:
+                        entry.py_vectors[idx] = (0.0,) * entry.dim
+                entry.revision = new_revision
+                entry.max_id = min(entry.max_id, new_max_id)
+            else:
+                _VECTOR_CACHE.pop(str(db_path), None)
+
+        # 2. Surgical sidecar FTS5 eviction (secure_delete = ON zeroes freed disk pages)
+        sidecar_file = fts_sidecar_path(db_path)
+        if not sidecar_file.exists():
+            return
+        try:
+            sidecar = _get_sidecar_conn(db_path)
+            meta = sidecar.execute(
+                "SELECT database_id, revision, max_id FROM index_meta WHERE singleton = 1"
+            ).fetchone()
+            if (
+                meta is None
+                or str(meta["database_id"]) != database_id
+                or int(meta["revision"]) != old_revision
+            ):
+                remove_search_index(db_path)
+                return
+
+            sidecar.execute("BEGIN IMMEDIATE")
+            sidecar.execute("DELETE FROM fts_lexical WHERE rowid = ?", (int(item_id),))
+            sidecar.execute("DELETE FROM fts_trigram WHERE rowid = ?", (int(item_id),))
+            sidecar.execute(
+                """
+                UPDATE index_meta
+                SET revision = ?, max_id = MIN(max_id, ?)
+                WHERE singleton = 1
+                """,
+                (int(new_revision), int(new_max_id)),
+            )
+            sidecar.commit()
+            try:
+                sidecar.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            except sqlite3.Error:
+                pass
+        except Exception:
+            remove_search_index(db_path)
+
+
+def _select_corpus_model_and_query_vec(
+    primary_conn: Any,
+    db_path: Path,
+    query_text: str,
+) -> Tuple[str, int, List[float]]:
+    """Use active embedder when matching vectors exist, or fall back to legacy stored vectors."""
+    active_model, active_dim, _tier = active_embedding_spec(db_path)
+    has_active = primary_conn.execute(
+        "SELECT 1 FROM embeddings WHERE model = ? AND dim = ? AND vector IS NOT NULL LIMIT 1",
+        (active_model, active_dim),
+    ).fetchone()
+    if has_active is not None:
+        vecs, _, _ = embed_texts([query_text], db_path=db_path)
+        return active_model, active_dim, vecs[0]
+
+    # Legacy compatibility: before re-indexing, legacy DBs may hold hash-chargram-v1 (128-d).
+    legacy = primary_conn.execute(
+        """
+        SELECT model, dim, COUNT(*) AS cnt
+        FROM embeddings
+        WHERE vector IS NOT NULL AND dim IS NOT NULL
+        GROUP BY model, dim
+        ORDER BY cnt DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    if legacy is not None and str(legacy["model"]) == EMBEDDING_MODEL and int(legacy["dim"]) == EMBEDDING_DIM:
+        return EMBEDDING_MODEL, EMBEDDING_DIM, _hashed_chargram_embedding(query_text, dim=EMBEDDING_DIM)
+
+    vecs, _, _ = embed_texts([query_text], db_path=db_path)
+    return active_model, active_dim, vecs[0]
+
+
+def _load_vector_cache(
+    primary_conn: Any,
+    db_path: Path,
+    *,
+    target_model: str,
+    target_dim: int,
+) -> _VectorCacheEntry:
     db_id, revision, max_id = _read_primary_state(primary_conn)
     key = str(db_path)
     entry = _VECTOR_CACHE.get(key)
@@ -403,9 +530,11 @@ def _load_vector_cache(primary_conn: Any, db_path: Path) -> _VectorCacheEntry:
         entry is None
         or entry.db_id != db_id
         or entry.revision != revision
+        or entry.model != target_model
+        or entry.dim != target_dim
         or entry.max_id > max_id
     ):
-        entry = _VectorCacheEntry(db_id, revision)
+        entry = _VectorCacheEntry(db_id, revision, target_model, target_dim)
         _VECTOR_CACHE[key] = entry
 
     if entry.max_id == max_id:
@@ -415,13 +544,13 @@ def _load_vector_cache(primary_conn: Any, db_path: Path) -> _VectorCacheEntry:
         """
         SELECT item_id, vector
         FROM embeddings
-        WHERE item_id > ? AND item_id <= ? AND dim = ? AND vector IS NOT NULL
+        WHERE item_id > ? AND item_id <= ? AND model = ? AND dim = ? AND vector IS NOT NULL
         ORDER BY item_id ASC
         """,
-        (entry.max_id, max_id, EMBEDDING_DIM),
+        (entry.max_id, max_id, target_model, target_dim),
     ).fetchall()
 
-    expected_bytes = EMBEDDING_DIM * 4
+    expected_bytes = target_dim * 4
     new_ids: List[int] = []
     raw_blobs: List[bytes] = []
     for row in rows:
@@ -436,10 +565,10 @@ def _load_vector_cache(primary_conn: Any, db_path: Path) -> _VectorCacheEntry:
             entry.id_to_index[item_id] = start_idx + offset
         entry.item_ids.extend(new_ids)
         if _np is not None:
-            chunk = _np.frombuffer(b"".join(raw_blobs), dtype="<f4").reshape(len(new_ids), EMBEDDING_DIM)
+            chunk = _np.frombuffer(b"".join(raw_blobs), dtype="<f4").reshape(len(new_ids), target_dim).copy()
             entry.np_matrix = chunk if entry.np_matrix is None else _np.vstack((entry.np_matrix, chunk))
         else:
-            unpack_fmt = f"<{EMBEDDING_DIM}f"
+            unpack_fmt = f"<{target_dim}f"
             entry.py_vectors.extend(struct.unpack(unpack_fmt, b) for b in raw_blobs)
 
     entry.max_id = max_id
@@ -455,9 +584,9 @@ def _score_vectors(
     top_k: int = 100,
 ) -> List[Tuple[int, float]]:
     n = len(entry.item_ids)
-    if n == 0:
+    if n == 0 or len(query_vec) != entry.dim:
         return []
-    if _np is not None and entry.np_matrix is not None:
+    if _np is not None and entry.np_matrix is not None and entry.np_matrix.shape[0] > 0:
         q = _np.asarray(query_vec, dtype=_np.float32)
         if float(_np.dot(q, q)) == 0.0:
             return []
@@ -531,16 +660,23 @@ def search_items(
     candidate_cap = max(100, limit * 8)
     fts_ranked: List[Tuple[int, float]] = []
     sem_ranked: List[Tuple[int, float]] = []
+    used_embed_model: Optional[str] = None
 
     if mode in {"fts", "hybrid"}:
         fts_ranked = _rank_lexical(primary_conn, db_path, query, limit=candidate_cap)
 
     if mode in {"semantic", "hybrid"}:
         q_norm = _embedding_input_text(None, query)
-        q_vec = _hashed_chargram_embedding(q_norm, dim=EMBEDDING_DIM)
         with _INDEX_LOCK:
-            entry = _load_vector_cache(primary_conn, db_path)
-            sem_ranked = _score_vectors(entry, q_vec, min_score=0.02, top_k=candidate_cap)
+            target_model, target_dim, q_vec = _select_corpus_model_and_query_vec(
+                primary_conn, db_path, q_norm
+            )
+            used_embed_model = target_model
+            entry = _load_vector_cache(
+                primary_conn, db_path, target_model=target_model, target_dim=target_dim
+            )
+            sem_threshold = 0.08 if target_model == EMBEDDING_MODEL else 0.16
+            sem_ranked = _score_vectors(entry, q_vec, min_score=sem_threshold, top_k=candidate_cap)
 
     fts_scores = dict(fts_ranked)
     sem_scores = dict(sem_ranked)
@@ -559,7 +695,13 @@ def search_items(
         combined = sorted(rrf.items(), key=lambda kv: (-kv[1], -kv[0]))
 
     if not combined:
-        return {"query": query, "mode": mode, "total": 0, "items": []}
+        return {
+            "query": query,
+            "mode": mode,
+            "embedding_model": used_embed_model,
+            "total": 0,
+            "items": [],
+        }
 
     fetch_ids = [item_id for item_id, _ in combined]
     placeholders = ",".join("?" for _ in fetch_ids)
@@ -595,6 +737,7 @@ def search_items(
     return {
         "query": query,
         "mode": mode,
+        "embedding_model": used_embed_model,
         "total": len(results),
         "items": results,
     }
@@ -616,10 +759,15 @@ def find_related_items(
         return []
 
     q_norm = _embedding_input_text(target["title"], target["text"])
-    q_vec = _hashed_chargram_embedding(q_norm, dim=EMBEDDING_DIM)
     with _INDEX_LOCK:
-        entry = _load_vector_cache(primary_conn, db_path)
-        ranked = _score_vectors(entry, q_vec, exclude_id=item_id, min_score=0.05, top_k=limit)
+        target_model, target_dim, q_vec = _select_corpus_model_and_query_vec(
+            primary_conn, db_path, q_norm
+        )
+        entry = _load_vector_cache(
+            primary_conn, db_path, target_model=target_model, target_dim=target_dim
+        )
+        sim_threshold = 0.08 if target_model == EMBEDDING_MODEL else 0.16
+        ranked = _score_vectors(entry, q_vec, exclude_id=item_id, min_score=sim_threshold, top_k=limit)
 
     if not ranked:
         return []

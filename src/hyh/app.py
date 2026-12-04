@@ -50,6 +50,8 @@ from .ingestion_parsers import (
     _vector_to_blob,
 )
 from .item_pagination import read_cursor_page
+from .local_analysis_pipeline import execute_local_lightweight_pipeline
+from .local_inference import active_embedding_spec, embed_texts, get_inference_status
 from .models import (
     IngestAck,
     IngestItem,
@@ -59,7 +61,13 @@ from .models import (
     VisitTelemetryRequest,
 )
 from .owned_work import WorkOwner, run_owned_sync
-from .search_engine import close_search_sidecar, find_related_items, fts_prefilter_ids, search_items
+from .search_engine import (
+    close_search_sidecar,
+    find_related_items,
+    fts_prefilter_ids,
+    invalidate_vector_cache,
+    search_items,
+)
 from .security import LocalAccessMiddleware, LocalSecurity, process_ownership
 from .training_export import (
     EXPORT_CSV_COLUMNS,
@@ -160,7 +168,8 @@ def _upsert_embedding(
     conn: Any, item_id: int, title: Optional[str], text: Optional[str]
 ) -> None:
     input_text = _embedding_input_text(title, text)
-    vector = _hashed_chargram_embedding(input_text, dim=EMBEDDING_DIM)
+    vectors, model_id, dim = embed_texts([input_text], db_path=db.DB_PATH)
+    vector = vectors[0]
     conn.execute(
         """
         INSERT INTO embeddings (item_id, vector, vector_path, model, dim, created_at)
@@ -176,8 +185,8 @@ def _upsert_embedding(
             item_id,
             _vector_to_blob(vector),
             None,
-            EMBEDDING_MODEL,
-            EMBEDDING_DIM,
+            model_id,
+            dim,
             _now_ms(),
         ),
     )
@@ -319,10 +328,13 @@ def _execute_lsj_pipeline(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     try:
         _ensure_lsj_import_path()
-        from classifier import ContentClassifier  # type: ignore
-        from evaluator import InformationQualityEvaluator  # type: ignore
-        from sentiment import SentimentAnalyzer  # type: ignore
-        from similarity import SimilarityAnalyzer  # type: ignore
+        try:
+            from classifier import ContentClassifier  # type: ignore
+            from evaluator import InformationQualityEvaluator  # type: ignore
+            from sentiment import SentimentAnalyzer  # type: ignore
+            from similarity import SimilarityAnalyzer  # type: ignore
+        except ImportError:
+            return execute_local_lightweight_pipeline(rows, db_path=db.DB_PATH)
 
         df = _prepare_analysis_dataframe(rows)
 
@@ -1739,6 +1751,94 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
                 conn, job_id, started_at, input_count, 500,
                 "Visualization analysis failed; no valid result was produced.",
             )
+
+
+@app.get("/inference/status")
+def inference_status() -> Dict[str, Any]:
+    with get_conn() as conn:
+        return get_inference_status(conn, db.DB_PATH)
+
+
+def _reindex_embeddings_sync(*, force: bool, limit: int) -> Dict[str, Any]:
+    active_model, active_dim, tier = active_embedding_spec(db.DB_PATH)
+    now_ms = _now_ms()
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if force:
+            rows = conn.execute(
+                """
+                SELECT id, title, text
+                FROM items
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT i.id, i.title, i.text
+                FROM items AS i
+                LEFT JOIN embeddings AS e ON e.item_id = i.id
+                WHERE e.item_id IS NULL OR e.model IS NOT ? OR e.dim IS NOT ? OR e.vector IS NULL
+                ORDER BY i.id ASC
+                LIMIT ?
+                """,
+                (active_model, active_dim, limit),
+            ).fetchall()
+
+        reindexed = 0
+        chunk_size = 128
+        for start in range(0, len(rows), chunk_size):
+            chunk = rows[start : start + chunk_size]
+            inputs = [_embedding_input_text(r["title"], r["text"]) for r in chunk]
+            vecs, model_id, dim = embed_texts(inputs, db_path=db.DB_PATH)
+            params = [
+                (int(r["id"]), _vector_to_blob(vec), None, model_id, dim, now_ms)
+                for r, vec in zip(chunk, vecs)
+            ]
+            conn.executemany(
+                """
+                INSERT INTO embeddings (item_id, vector, vector_path, model, dim, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(item_id) DO UPDATE SET
+                    vector=excluded.vector,
+                    vector_path=excluded.vector_path,
+                    model=excluded.model,
+                    dim=excluded.dim,
+                    created_at=excluded.created_at
+                """,
+                params,
+            )
+            reindexed += len(params)
+
+        remaining = int(
+            conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM items AS i
+                LEFT JOIN embeddings AS e ON e.item_id = i.id
+                WHERE e.item_id IS NULL OR e.model IS NOT ? OR e.dim IS NOT ? OR e.vector IS NULL
+                """,
+                (active_model, active_dim),
+            ).fetchone()[0]
+        )
+    invalidate_vector_cache(db.DB_PATH)
+    return {
+        "reindexed": reindexed,
+        "remaining": remaining,
+        "model": active_model,
+        "dim": active_dim,
+        "backend": tier,
+    }
+
+
+@app.post("/embeddings/reindex")
+async def reindex_embeddings(
+    force: bool = Query(False),
+    limit: int = Query(5000, ge=1, le=50000),
+) -> Dict[str, Any]:
+    return await run_owned_sync(_reindex_embeddings_sync, force=force, limit=limit)
 
 
 @app.get("/export/lsj")

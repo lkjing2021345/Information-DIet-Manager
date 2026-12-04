@@ -103,6 +103,7 @@ class ContentClassifier:
 
         self.model = None
         self.tokenizer = None
+        self._onnx_classifier = None
         self.label2id: Dict[str, int] = {}
         self.id2label: Dict[int, str] = {}
 
@@ -192,9 +193,9 @@ class ContentClassifier:
         return ""
 
     def _predict_by_model(self, text: str, url: Optional[str] = None) -> Tuple[str, float]:
-        """使用 Transformer 模型预测单条样本；模型不可用或输入为空时返回兜底结果。"""
-        if self.model is None or self.tokenizer is None:
-            logger.warning("Transformer 模型未加载，无法预测")
+        """使用 ONNX Runtime 或 Transformer 模型预测单条样本；模型不可用或输入为空时返回兜底结果。"""
+        if getattr(self, "_onnx_classifier", None) is None and (self.model is None or self.tokenizer is None):
+            logger.warning("分类模型未加载，无法预测")
             return self.CATEGORY_OTHER, 0.0
 
         prepared_text = self._prepare_text_for_model(text=text, url=url)
@@ -295,17 +296,24 @@ class ContentClassifier:
         if not texts:
             return ([], []) if return_confidence else []
 
-        if self.model is None or self.tokenizer is None:
-            logger.warning("Transformer 模型未加载，返回 Other")
-            fallback = [self.CATEGORY_OTHER] * len(texts)
-            fallback_conf = [0.0] * len(texts)
-            return (fallback, fallback_conf) if return_confidence else fallback
-
         effective_batch_size = batch_size or self.inference_batch_size
         if effective_batch_size <= 0:
             effective_batch_size = self.inference_batch_size if self.inference_batch_size > 0 else 8
 
         normalized_texts = [self._normalize_text(text) for text in texts]
+
+        onnx_clf = getattr(self, "_onnx_classifier", None)
+        if onnx_clf is not None:
+            onnx_results = onnx_clf.predict_batch(normalized_texts, batch_size=effective_batch_size)
+            labels = [lbl or self.CATEGORY_OTHER for lbl, _conf, _dist in onnx_results]
+            confs = [float(conf) for _lbl, conf, _dist in onnx_results]
+            return (labels, confs) if return_confidence else labels
+
+        if self.model is None or self.tokenizer is None:
+            logger.warning("Transformer 模型未加载，返回 Other")
+            fallback = [self.CATEGORY_OTHER] * len(texts)
+            fallback_conf = [0.0] * len(texts)
+            return (fallback, fallback_conf) if return_confidence else fallback
 
         predictions: List[str] = []
         confidences: List[float] = []
@@ -455,19 +463,68 @@ class ContentClassifier:
 
     def load_model(self, path: str) -> bool:
         """
-        从目录加载训练好的分类模型。
-
-        会优先读取显式保存的 label2id / id2label；若缺失，则退回模型配置中的映射。
+        从目录加载训练好的分类模型（优先支持轻量化 ONNX Runtime 模型，其次兼容 PyTorch Transformer）。
         """
-        if not TRANSFORMERS_AVAILABLE or AutoTokenizer is None or AutoModelForSequenceClassification is None:
-            logger.error("Transformer 依赖不可用，无法加载分类模型")
-            return False
-
         if not path:
             logger.error("模型目录路径为空")
             return False
 
         model_dir = Path(path)
+        has_onnx = (
+            (model_dir.is_file() and model_dir.suffix.lower() == ".onnx")
+            or (
+                model_dir.is_dir()
+                and any(
+                    (model_dir / candidate).is_file()
+                    for candidate in ("model_quantized.onnx", "model_int8.onnx", "model.onnx")
+                )
+            )
+        )
+        if has_onnx:
+            try:
+                import importlib.util as _ilu
+
+                li_path = Path(__file__).resolve().parents[3] / "hyh" / "local_inference.py"
+                spec = _ilu.spec_from_file_location("_idm_local_inference", li_path)
+                if spec is None or spec.loader is None:
+                    raise RuntimeError("local_inference module unavailable")
+                li_mod = _ilu.module_from_spec(spec)
+                spec.loader.exec_module(li_mod)
+
+                base_dir = model_dir.parent if model_dir.is_file() else model_dir
+                default_map = {
+                    0: self.CATEGORY_NEWS,
+                    1: self.CATEGORY_ENTERTAINMENT,
+                    2: self.CATEGORY_LEARNING,
+                    3: self.CATEGORY_SOCIAL,
+                    4: self.CATEGORY_SHOPPING,
+                    5: self.CATEGORY_TOOLS,
+                    6: self.CATEGORY_OTHER,
+                }
+                id2label_path = base_dir / "id2label.json"
+                if id2label_path.is_file():
+                    raw_id2label = json.loads(id2label_path.read_text(encoding="utf-8"))
+                    default_map = {int(k): str(v) for k, v in raw_id2label.items()}
+
+                onnx_clf = li_mod.OnnxSequenceClassifier(
+                    model_dir, default_id2label=default_map, max_length=self.max_length
+                )
+                self._onnx_classifier = onnx_clf
+                self.id2label = dict(onnx_clf.id2label)
+                self.label2id = {lbl: idx for idx, lbl in self.id2label.items()}
+                if self.id2label:
+                    self.categories = [self.id2label[idx] for idx in sorted(self.id2label.keys())]
+                logger.info("ONNX 分类模型已加载")
+                return True
+            except Exception as exc:
+                self._onnx_classifier = None
+                logger.error("ONNX 分类模型加载失败 (%s)", type(exc).__name__)
+                return False
+
+        if not TRANSFORMERS_AVAILABLE or AutoTokenizer is None or AutoModelForSequenceClassification is None:
+            logger.error("Transformer 依赖不可用，无法加载分类模型")
+            return False
+
         if not model_dir.exists() or not model_dir.is_dir():
             logger.error(f"模型目录不存在: {path}")
             return False

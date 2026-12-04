@@ -88,6 +88,20 @@
                   <button type="button" class="interface-btn ghost-btn" @click="runAttentionSummary" :disabled="maintenance || attentionLoading" data-testid="run-attention">{{ attentionLoading ? t.loading : t.runAttention }}</button>
                   <button type="button" class="interface-btn ghost-btn" @click="loadAnalysisHistory" :disabled="maintenance || historyLoading" data-testid="load-history">{{ historyLoading ? t.loading : t.loadHistory }}</button>
                 </div>
+                <div class="btn-row">
+                  <button type="button" class="interface-btn ghost-btn" @click="loadInferenceStatus" :disabled="maintenance || inferenceLoading" data-testid="check-inference">{{ inferenceLoading ? t.loading : t.checkInferenceBtn }}</button>
+                  <button type="button" class="interface-btn ghost-btn" @click="reindexEmbeddings" :disabled="maintenance" data-testid="reindex-embeddings">{{ t.reindexBtn }}</button>
+                </div>
+                <div v-if="inferenceData" class="mini-stat-box" data-testid="inference-status">
+                  <div class="mini-stat-row">
+                    <span>{{ t.infEmbedLabel }}: <strong>{{ inferenceData.embeddingModel }} ({{ inferenceData.embeddingDim }}d)</strong></span>
+                    <span>ORT: <strong>{{ inferenceData.onnxInstalled ? 'ONNX' : t.infBuiltin }}</strong></span>
+                  </div>
+                  <div class="mini-stat-row">
+                    <span>{{ t.infSyncedLabel }}: <strong>{{ inferenceData.indexedActive }}/{{ inferenceData.totalItems }}</strong></span>
+                    <span>{{ t.infClsLabel }}: <strong>{{ inferenceData.classifierBackend }}</strong></span>
+                  </div>
+                </div>
                 <div v-if="summaryData" class="mini-stat-box" data-testid="library-summary">
                   <div class="mini-stat-row">
                     <span>{{ t.summaryTotal }}: <strong>{{ summaryData.totalCount }}</strong></span>
@@ -319,6 +333,7 @@ import {
   analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage, safeHttpUrl,
   librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
   formatDwellDuration, attentionSummary, rankedSearchResults, similarItemsList,
+  inferenceEngineStatus, reindexAcknowledgement,
 } from './dashboard-data.js'
 
 const UI_PREFS_KEY = 'idm_ui_prefs_v1'
@@ -365,6 +380,8 @@ const copy = {
     cacheModeLabel: '快照计算策略', forceRecompute: '强制重算 (force=true)', reuseCache: '优先复用缓存 (force=false)',
     runSummary: '计算全库概览', runAttention: '注意力时序', loadHistory: '最近运行记录', summaryTotal: '全库页面', summaryRepeat: '内容哈希重复率',
     attVisits: '窗口访问流水', attDwell: '累计可见阅读', attDeep: '深度精读比', attSwitch: '高频跳切比',
+    checkInferenceBtn: '推理引擎状态', reindexBtn: '重建语义向量', infEmbedLabel: '语义向量', infBuiltin: '内置双语投影',
+    infSyncedLabel: '当前模型覆盖', infClsLabel: '分类后端', reindexDone: '语义向量索引已同步：更新 {reindexed} 条（{model} · {dim}d）。',
     channelNames: { ent: '娱乐', edu: '学习', news: '新闻', soc: '社交', other: '其他' }, noHistory: '尚无运行历史记录。',
     ioConsole: '增量导入与多格式导出', ioHint: '支持导入 CSV / JSON / JSONL（上限 10 MiB），或按分析/原始/脱敏训练视图导出。',
     importLabel: '选择待导入文件', importBtn: '增量导入记录', largeImport: '导入文件超过 10 MiB 上限。',
@@ -411,6 +428,8 @@ const copy = {
     cacheModeLabel: 'Snapshot Policy', forceRecompute: 'Force Recompute (force=true)', reuseCache: 'Reuse Valid Cache (force=false)',
     runSummary: 'Library Summary', runAttention: 'Attention Stats', loadHistory: 'Run History', summaryTotal: 'Total Pages', summaryRepeat: 'Content Duplicate Ratio',
     attVisits: 'Window Visits', attDwell: 'Active Dwell', attDeep: 'Deep Read', attSwitch: 'Rapid Switch',
+    checkInferenceBtn: 'Engine Status', reindexBtn: 'Reindex Vectors', infEmbedLabel: 'Embedder', infBuiltin: 'Built-in Hybrid',
+    infSyncedLabel: 'Active Vectors', infClsLabel: 'Classifier', reindexDone: 'Vector index synced: {reindexed} updated ({model} · {dim}d).',
     channelNames: { ent: 'Ent', edu: 'Edu', news: 'News', soc: 'Social', other: 'Other' }, noHistory: 'No analysis history rows yet.',
     ioConsole: 'Incremental Import & Export', ioHint: 'Import CSV / JSON / JSONL (up to 10 MiB), or export records in analysis, raw, or training view.',
     importLabel: 'Choose import file', importBtn: 'Import Records', largeImport: 'Import file exceeds 10 MiB limit.',
@@ -496,6 +515,7 @@ const activeFilterSummary = computed(() => {
 
 const summaryData = ref(null), summaryLoading = ref(false), historyData = ref(null), historyLoading = ref(false), summaryError = ref('')
 const attentionData = ref(null), attentionLoading = ref(false)
+const inferenceData = ref(null), inferenceLoading = ref(false)
 const rankedData = ref(null), rankedLoading = ref(false)
 const similarData = ref(null), similarLoading = ref(false)
 
@@ -566,7 +586,7 @@ function resetData({ preserveFilters = false } = {}) {
   recordsLoading.value = false; recordsError.value = false; recordsUpdatedAt.value = null; recordsRefreshed.value = false
   analysis.value = emptyAnalysis(); category.value = 'global'; deleteRecordId.value = ''
   summaryData.value = null; historyData.value = null; summaryError.value = ''
-  attentionData.value = null; rankedData.value = null; similarData.value = null
+  attentionData.value = null; inferenceData.value = null; rankedData.value = null; similarData.value = null
   if (!preserveFilters) {
     filterDraft.q = ''; filterDraft.source = ''; filterDraft.mode = 'snapshot'
     activeFilters.q = ''; activeFilters.source = ''
@@ -723,6 +743,34 @@ async function runAttentionSummary() {
   } finally {
     attentionLoading.value = false
   }
+}
+
+async function loadInferenceStatus() {
+  if (!connected.value || maintenance.value || inferenceLoading.value) return
+  inferenceLoading.value = true; summaryError.value = ''
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.get('/inference/status')
+    if (epoch === dataGeneration) inferenceData.value = inferenceEngineStatus(data)
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') { disconnect(); connectionMessage.value = t.value.keyError }
+    else if (epoch === dataGeneration && error.name !== 'AbortError') summaryError.value = t.value.failedOperation
+  } finally {
+    inferenceLoading.value = false
+  }
+}
+
+async function reindexEmbeddings() {
+  await dataAction(async () => {
+    const { data } = await api.post('/embeddings/reindex', null, { params: { force: true } })
+    const ack = reindexAcknowledgement(data)
+    const statusRes = await api.get('/inference/status')
+    inferenceData.value = inferenceEngineStatus(statusRes.data)
+    return t.value.reindexDone
+      .replace('{reindexed}', ack.reindexed)
+      .replace('{model}', ack.model)
+      .replace('{dim}', ack.dim)
+  }, '', { clearView: false })
 }
 
 async function loadSimilarRecords(id) {

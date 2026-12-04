@@ -291,3 +291,46 @@ export function similarItemsList(payload) {
     items: payload.items.filter(item => item && Number.isSafeInteger(item.id)),
   }
 }
+
+export function inferenceEngineStatus(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || typeof payload.onnxruntime_installed !== 'boolean'
+    || !payload.embedding || typeof payload.embedding !== 'object'
+    || !payload.analysis || typeof payload.analysis !== 'object') {
+    throw new Error('Invalid inference status response')
+  }
+  const emb = payload.embedding
+  if (typeof emb.model !== 'string' || !emb.model
+    || !Number.isSafeInteger(emb.dim) || emb.dim <= 0
+    || !Number.isSafeInteger(emb.total_items) || emb.total_items < 0
+    || !Number.isSafeInteger(emb.indexed_active_model) || emb.indexed_active_model < 0
+    || !Number.isSafeInteger(emb.needs_reindex) || emb.needs_reindex < 0) {
+    throw new Error('Invalid embedding status fields')
+  }
+  return {
+    onnxInstalled: payload.onnxruntime_installed,
+    embeddingBackend: String(emb.backend || 'hybrid-concept'),
+    embeddingModel: emb.model,
+    embeddingDim: emb.dim,
+    totalItems: emb.total_items,
+    indexedActive: emb.indexed_active_model,
+    needsReindex: emb.needs_reindex,
+    classifierBackend: String(payload.analysis.classifier_backend || 'rule-hybrid'),
+    sentimentBackend: String(payload.analysis.sentiment_backend || 'lexicon-hybrid'),
+  }
+}
+
+export function reindexAcknowledgement(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !Number.isSafeInteger(payload.reindexed) || payload.reindexed < 0
+    || !Number.isSafeInteger(payload.remaining) || payload.remaining < 0
+    || typeof payload.model !== 'string' || !Number.isSafeInteger(payload.dim)) {
+    throw new Error('Invalid reindex acknowledgement')
+  }
+  return {
+    reindexed: payload.reindexed,
+    remaining: payload.remaining,
+    model: payload.model,
+    dim: payload.dim,
+  }
+}

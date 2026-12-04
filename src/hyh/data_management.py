@@ -16,7 +16,7 @@ from . import db, export_io
 from .db import get_conn, wal_enabled
 from .models import IngestItem, MAX_INGEST_TS
 from .owned_work import run_owned_sync
-from .search_engine import remove_search_index
+from .search_engine import evict_item_from_search_index, remove_search_index
 from .utils import normalize_url, sanitize_ingest_url, sha256_hex
 
 MAX_BACKUP_RECORDS = 10000
@@ -212,10 +212,27 @@ def _delete_item_sync(item_id: int):
         conn.execute("BEGIN IMMEDIATE")
         if not 1 <= item_id <= 2**63 - 1 or not conn.execute("SELECT id FROM items WHERE id = ?", (item_id,)).fetchone():
             raise HTTPException(404, "Record not found")
+        rev_before = conn.execute(
+            "SELECT database_id, revision FROM items_revision WHERE singleton = 1"
+        ).fetchone()
+        conn.execute("DELETE FROM page_visits WHERE item_id = ?", (item_id,))
         conn.execute("DELETE FROM embeddings WHERE item_id = ?", (item_id,))
         conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
         clear_derived(conn)
-    remove_search_index(db.DB_PATH)
+        rev_after = int(
+            conn.execute("SELECT revision FROM items_revision WHERE singleton = 1").fetchone()[0]
+        )
+        new_max_id = int(
+            conn.execute("SELECT COALESCE(MAX(id), 0) FROM items").fetchone()[0]
+        )
+    evict_item_from_search_index(
+        db.DB_PATH,
+        item_id=item_id,
+        database_id=str(rev_before["database_id"]),
+        old_revision=int(rev_before["revision"]),
+        new_revision=rev_after,
+        new_max_id=new_max_id,
+    )
     _checkpoint_wal_after_delete()
     return {"deleted": 1, "analysis_cleared": True}
 
