@@ -4,7 +4,7 @@ import {
   dailySeries, ratioPercent, analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage, safeHttpUrl,
   librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
   formatDwellDuration, attentionSummary, rankedSearchResults, similarItemsList,
-  inferenceEngineStatus, reindexAcknowledgement,
+  inferenceEngineStatus, reindexAcknowledgement, pendingPairingsList,
 } from '../src/dashboard-data.js'
 
 const day = (date, values = {}) => ({ date, count: 5, repeat_ratio: 0, positive_ratio: 1, negative_ratio: 0, neutral_ratio: 0, ...values })
@@ -189,4 +189,11 @@ test('attentionSummary, formatDwellDuration, rankedSearchResults and similarItem
 
   const reidx = reindexAcknowledgement({ reindexed: 2, remaining: 0, model: 'hybrid-concept-v2', dim: 256 })
   assert.equal(reidx.reindexed, 2)
+
+  const pending = pendingPairingsList({
+    pending: [{ request_id: 'req_abc1234567890123', client_name: 'IDM Chrome Extension', verification_code: '482-917', expires_in: 115 }],
+  })
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].verificationCode, '482-917')
+  assert.throws(() => pendingPairingsList({ pending: 'bad' }))
 })

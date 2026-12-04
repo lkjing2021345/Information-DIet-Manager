@@ -249,3 +249,37 @@ test('recordVisit posts sanitized active dwell telemetry to /collect/visit witho
   assert.equal((await f.collector.status()).queueSize, 0);
   assert.equal((await f.collector.recordVisit({ url: 'http://127.0.0.1/local', visitedAt: 1, activeDwellMs: 2000 })).reason, 'filtered');
 });
+test('requestPairing and pollPairing execute PKCE S256 handshake and store collector token on approval', async () => {
+  const cryptoNode = require('node:crypto');
+  const issuedToken = 'k'.repeat(43);
+  let savedChallenge = null, approved = false;
+  const f = fixture({
+    fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      if (url === 'http://127.0.0.1:8000/pair/request') {
+        savedChallenge = body.code_challenge;
+        assert.match(savedChallenge, /^[a-f0-9]{64}$/);
+        return response({ request_id: 'req_1234567890abcdef', verification_code: '618-204', expires_in: 120 });
+      }
+      if (url === 'http://127.0.0.1:8000/pair/claim') {
+        const expected = cryptoNode.createHash('sha256').update(body.code_verifier).digest('hex');
+        assert.equal(expected, savedChallenge);
+        if (!approved) return response({ status: 'pending', verification_code: '618-204' });
+        return response({ status: 'approved', collector_token: issuedToken });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    },
+  });
+  await f.collector.initialize();
+  const reqRes = await f.collector.requestPairing('http://127.0.0.1:8000/collect');
+  assert.equal(reqRes.ok, true);
+  assert.equal(reqRes.verificationCode, '618-204');
+  assert.equal(f.collector.pairingStatus().pending, true);
+  assert.equal((await f.collector.pollPairing()).status, 'pending');
+  approved = true;
+  const claimRes = await f.collector.pollPairing();
+  assert.equal(claimRes.ok, true);
+  assert.equal(claimRes.status, 'approved');
+  assert.equal((await f.collector.settings()).apiToken, issuedToken);
+  assert.equal(f.collector.pairingStatus().pending, false);
+});

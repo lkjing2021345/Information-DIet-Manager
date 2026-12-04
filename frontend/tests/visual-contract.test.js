@@ -147,7 +147,7 @@ test('the record drawer stays on the right with the original glass overlay and t
 test('interface and data-management controls stay inside the original settings panel', () => {
   const settings = oneClass(root, 'settings-panel')
   const controls = [
-    'admin-key', 'connect', 'disconnect', 'check-health',
+    'admin-key', 'connect', 'disconnect', 'check-health', 'check-pairings',
     'analysis-days', 'analysis-timezone', 'analysis-cache-mode', 'run-summary', 'run-attention', 'load-history', 'check-inference', 'reindex-embeddings',
     'import-file', 'import-submit', 'export-view', 'export-format', 'export-download',
     'records-query', 'search-mode', 'records-source', 'apply-filter', 'clear-filter', 'find-similar',

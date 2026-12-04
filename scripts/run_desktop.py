@@ -1,0 +1,447 @@
+"""Product-grade single-process Windows Desktop Launcher & System Tray Supervisor.
+
+Capabilities:
+1. Single-process unified FastAPI + compiled Vue frontend hosting on loopback.
+2. Zero-copy-paste auto-unlock via a single-use 256-bit ephemeral bootstrap nonce
+   delivered to a native Edge/Chrome ``--app=...`` desktop window (never exposing
+   capability keys in URLs, browser storage, or logs).
+3. Pure-stdlib 64-bit Win32 system tray icon (``Shell_NotifyIconW``) with right-click
+   menu ("打开信息饮食控制台", "打开本地数据目录", "安全退出服务") and native ``MessageBoxW``
+   1-click confirmation prompts when the Chrome extension requests PKCE pairing.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+from ctypes import wintypes
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+
+def _find_free_port(preferred: int = 8000) -> int:
+    if preferred > 0:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", preferred)) != 0:
+                return preferred
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _ensure_frontend_dist() -> Path:
+    dist_dir = PROJECT_ROOT / "frontend" / "dist"
+    if (dist_dir / "index.html").is_file():
+        return dist_dir
+    npm_cmd = shutil.which("npm")
+    if not npm_cmd:
+        raise RuntimeError("frontend/dist is missing and npm was not found on PATH; run 'npm --prefix frontend run build' first.")
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    subprocess.check_call(
+        [npm_cmd, "--prefix", str(PROJECT_ROOT / "frontend"), "run", "build"],
+        creationflags=flags,
+    )
+    return dist_dir
+
+
+def _find_app_mode_browser() -> str | None:
+    if os.name != "nt":
+        return None
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    return shutil.which("msedge") or shutil.which("chrome")
+
+
+def open_desktop_console(port: int) -> None:
+    from src.hyh.pairing import GLOBAL_PAIRING
+
+    origin = f"http://127.0.0.1:{port}"
+    nonce = GLOBAL_PAIRING.issue_desktop_bootstrap(origin, ttl_seconds=45.0)
+    launch_url = f"{origin}/#idm-bootstrap={nonce}"
+    browser_exe = _find_app_mode_browser()
+    if browser_exe:
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        subprocess.Popen(
+            [browser_exe, f"--app={launch_url}", "--window-size=1360,900"],
+            creationflags=flags,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    else:
+        webbrowser.open(launch_url)
+
+
+def open_data_directory() -> None:
+    from src.hyh import db
+
+    folder = db.DB_PATH.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        os.startfile(str(folder))  # type: ignore[attr-defined]
+    else:
+        webbrowser.open(folder.as_uri())
+
+
+def _start_embedded_server(port: int):
+    import uvicorn
+
+    os.environ["IDM_SERVE_FRONTEND"] = "1"
+    os.environ["IDM_DESKTOP_MODE"] = "1"
+    default_origins = (
+        "http://127.0.0.1:5173,http://localhost:5173,"
+        "http://127.0.0.1:4173,http://localhost:4173"
+    )
+    existing = os.environ.get("IDM_FRONTEND_ORIGINS", default_origins)
+    os.environ["IDM_FRONTEND_ORIGINS"] = f"{existing},http://127.0.0.1:{port},http://localhost:{port}"
+
+    config = uvicorn.Config(
+        "src.backend_api.app:app",
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        proxy_headers=False,
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, name="idm-uvicorn-desktop", daemon=True)
+    thread.start()
+
+    deadline = time.monotonic() + 15.0
+    health_url = f"http://127.0.0.1:{port}/health"
+    while time.monotonic() < deadline:
+        if not thread.is_alive():
+            raise RuntimeError("Embedded IDM backend exited during startup (check if another instance holds the DB lock).")
+        try:
+            with urllib.request.urlopen(health_url, timeout=1.0) as resp:
+                if resp.status == 200:
+                    return server, thread
+        except Exception:
+            time.sleep(0.1)
+    server.should_exit = True
+    raise RuntimeError("Timed out waiting for embedded IDM server startup.")
+
+
+def _run_headless_self_check(port: int) -> int:
+    """Deterministic non-GUI verification of unified UI + bootstrap + PKCE pairing."""
+    import json
+    import secrets
+    import tempfile
+
+    _ensure_frontend_dist()
+    with tempfile.TemporaryDirectory(prefix="idm-desktop-check-") as temp_dir:
+        os.environ["IDM_DB_PATH"] = str(Path(temp_dir) / "desktop-check.sqlite3")
+        from src.hyh import db
+
+        db.DB_PATH = Path(os.environ["IDM_DB_PATH"])
+        actual_port = _find_free_port(port)
+        server, thread = _start_embedded_server(actual_port)
+        origin = f"http://127.0.0.1:{actual_port}"
+        try:
+            from src.hyh.pairing import GLOBAL_PAIRING
+
+            # 1. Verify unified root HTML includes same-origin marker
+            with urllib.request.urlopen(f"{origin}/", timeout=5.0) as res:
+                html = res.read().decode("utf-8")
+                assert res.status == 200 and 'name="idm-same-origin-api"' in html
+
+            # 2. Verify single-use desktop bootstrap exchange & replay rejection
+            nonce = GLOBAL_PAIRING.issue_desktop_bootstrap(origin, ttl_seconds=30.0)
+            req = urllib.request.Request(
+                f"{origin}/desktop/exchange",
+                data=json.dumps({"bootstrap_code": nonce}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Origin": origin},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5.0) as res:
+                admin_token = json.loads(res.read().decode("utf-8"))["admin_token"]
+                assert len(admin_token) >= 43
+
+            replay_blocked = False
+            try:
+                urllib.request.urlopen(req, timeout=5.0)
+            except urllib.error.HTTPError as err:
+                replay_blocked = err.code == 403
+            assert replay_blocked, "Bootstrap ticket must be single-use"
+
+            # 3. Verify 1-click PKCE extension pairing flow
+            ext_origin = "chrome-extension://" + ("a" * 32)
+            verifier = secrets.token_urlsafe(32)
+            challenge = hashlib.sha256(verifier.encode("utf-8")).hexdigest()
+            pair_req = urllib.request.Request(
+                f"{origin}/pair/request",
+                data=json.dumps({"client_name": "SelfCheck Ext", "code_challenge": challenge}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Origin": ext_origin},
+                method="POST",
+            )
+            with urllib.request.urlopen(pair_req, timeout=5.0) as res:
+                ticket = json.loads(res.read().decode("utf-8"))
+
+            approve_req = urllib.request.Request(
+                f"{origin}/pair/approve/{ticket['request_id']}",
+                data=b"",
+                headers={
+                    "Authorization": f"Bearer {admin_token}",
+                    "Origin": origin,
+                    "X-IDM-Confirm": "approve-pairing",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(approve_req, timeout=5.0) as res:
+                assert res.status == 200
+
+            claim_req = urllib.request.Request(
+                f"{origin}/pair/claim",
+                data=json.dumps({"request_id": ticket["request_id"], "code_verifier": verifier}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Origin": ext_origin},
+                method="POST",
+            )
+            with urllib.request.urlopen(claim_req, timeout=5.0) as res:
+                claimed = json.loads(res.read().decode("utf-8"))
+                assert claimed["status"] == "approved" and len(claimed["collector_token"]) >= 43
+                assert claimed["collector_token"] != admin_token
+
+            print(json.dumps({"desktop_self_check": "passed", "port": actual_port}))
+            return 0
+        finally:
+            server.should_exit = True
+            thread.join(timeout=8.0)
+
+
+def _run_windows_tray_loop(port: int, server) -> None:
+    """64-bit Win32 system tray icon + native MessageBoxW extension pairing prompt."""
+    from src.hyh.pairing import GLOBAL_PAIRING
+
+    user32 = ctypes.windll.user32
+    shell32 = ctypes.windll.shell32
+    kernel32 = ctypes.windll.kernel32
+
+    WM_DESTROY = 0x0002
+    WM_COMMAND = 0x0111
+    WM_TIMER = 0x0113
+    WM_USER = 0x0400
+    WM_TRAYICON = WM_USER + 20
+    WM_LBUTTONDBLCLK = 0x0203
+    WM_RBUTTONUP = 0x0205
+
+    NIM_ADD = 0x00000000
+    NIM_DELETE = 0x00000002
+    NIF_MESSAGE = 0x00000001
+    NIF_ICON = 0x00000002
+    NIF_TIP = 0x00000004
+
+    TPM_RIGHTBUTTON = 0x0002
+    TPM_NONOTIFY = 0x0080
+    TPM_RETURNCMD = 0x0100
+    MF_STRING = 0x0000
+    MF_SEPARATOR = 0x0800
+    IDI_INFORMATION = 32516
+    MB_YESNO = 0x00000004
+    MB_ICONQUESTION = 0x00000020
+    MB_TOPMOST = 0x00040000
+    IDYES = 6
+
+    CMD_OPEN_UI = 1001
+    CMD_OPEN_DATA = 1002
+    CMD_QUIT = 1003
+    TIMER_PAIRING = 1
+
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.DefWindowProcW.restype = LRESULT
+
+    class WNDCLASSEXW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.UINT),
+            ("style", wintypes.UINT),
+            ("lpfnWndProc", WNDPROC),
+            ("cbClsExtra", ctypes.c_int),
+            ("cbWndExtra", ctypes.c_int),
+            ("hInstance", wintypes.HINSTANCE),
+            ("hIcon", wintypes.HICON),
+            ("hCursor", wintypes.HANDLE),
+            ("hbrBackground", wintypes.HBRUSH),
+            ("lpszMenuName", wintypes.LPCWSTR),
+            ("lpszClassName", wintypes.LPCWSTR),
+            ("hIconSm", wintypes.HICON),
+        ]
+
+    class NOTIFYICONDATAW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("hWnd", wintypes.HWND),
+            ("uID", wintypes.UINT),
+            ("uFlags", wintypes.UINT),
+            ("uCallbackMessage", wintypes.UINT),
+            ("hIcon", wintypes.HICON),
+            ("szTip", wintypes.WCHAR * 128),
+        ]
+
+    prompt_busy = False
+
+    def check_native_pairing_prompt() -> None:
+        nonlocal prompt_busy
+        if prompt_busy:
+            return
+        candidate = GLOBAL_PAIRING.next_unprompted_for_native_dialog()
+        if candidate is None:
+            return
+        prompt_busy = True
+
+        def _ask() -> None:
+            nonlocal prompt_busy
+            try:
+                msg = (
+                    f"检测到浏览器扩展请求连接本机服务：\n\n"
+                    f"来源标识：{candidate['client_name']}\n"
+                    f"安全校验码：{candidate['verification_code']}\n\n"
+                    f"是否允许配对？（仅授予只写页面采集 collector 权限，无法读取或删除数据）"
+                )
+                ans = user32.MessageBoxW(
+                    None,
+                    msg,
+                    "Information Diet Manager · 扩展一键配对授权",
+                    MB_YESNO | MB_ICONQUESTION | MB_TOPMOST,
+                )
+                GLOBAL_PAIRING.resolve(candidate["request_id"], approve=(ans == IDYES))
+            finally:
+                prompt_busy = False
+
+        threading.Thread(target=_ask, daemon=True).start()
+
+    def show_tray_menu(hwnd: int) -> None:
+        menu = user32.CreatePopupMenu()
+        user32.AppendMenuW(menu, MF_STRING, CMD_OPEN_UI, "打开信息饮食控制台")
+        user32.AppendMenuW(menu, MF_STRING, CMD_OPEN_DATA, "打开本地数据目录")
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "退出本地常驻服务")
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        user32.SetForegroundWindow(hwnd)
+        cmd = user32.TrackPopupMenu(
+            menu,
+            TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            None,
+        )
+        user32.DestroyMenu(menu)
+        if cmd == CMD_OPEN_UI:
+            open_desktop_console(port)
+        elif cmd == CMD_OPEN_DATA:
+            open_data_directory()
+        elif cmd == CMD_QUIT:
+            user32.DestroyWindow(hwnd)
+
+    @WNDPROC
+    def wnd_proc(hwnd, msg, wparam, lparam):
+        if msg == WM_TRAYICON:
+            if lparam == WM_LBUTTONDBLCLK:
+                open_desktop_console(port)
+                return 0
+            if lparam == WM_RBUTTONUP:
+                show_tray_menu(hwnd)
+                return 0
+        elif msg == WM_TIMER and wparam == TIMER_PAIRING:
+            check_native_pairing_prompt()
+            return 0
+        elif msg == WM_COMMAND:
+            cmd = wparam & 0xFFFF
+            if cmd == CMD_OPEN_UI:
+                open_desktop_console(port)
+            elif cmd == CMD_OPEN_DATA:
+                open_data_directory()
+            elif cmd == CMD_QUIT:
+                user32.DestroyWindow(hwnd)
+            return 0
+        elif msg == WM_DESTROY:
+            server.should_exit = True
+            user32.PostQuitMessage(0)
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    hinst = kernel32.GetModuleHandleW(None)
+    class_name = f"IDMTrayHost_{os.getpid()}"
+    wc = WNDCLASSEXW()
+    wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+    wc.lpfnWndProc = wnd_proc
+    wc.hInstance = hinst
+    wc.lpszClassName = class_name
+    user32.RegisterClassExW(ctypes.byref(wc))
+
+    hwnd = user32.CreateWindowExW(0, class_name, "IDM Desktop Host", 0, 0, 0, 0, 0, None, None, hinst, None)
+    hicon = user32.LoadIconW(None, ctypes.cast(IDI_INFORMATION, wintypes.LPCWSTR))
+
+    nid = NOTIFYICONDATAW()
+    nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+    nid.hWnd = hwnd
+    nid.uID = 1
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+    nid.uCallbackMessage = WM_TRAYICON
+    nid.hIcon = hicon
+    nid.szTip = f"Information Diet Manager (127.0.0.1:{port})"
+    shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+    user32.SetTimer(hwnd, TIMER_PAIRING, 1200, None)
+
+    try:
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+    finally:
+        user32.KillTimer(hwnd, TIMER_PAIRING)
+        shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Launch Information Diet Manager Desktop App & System Tray")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--no-open", action="store_true", help="Start tray service without opening initial window")
+    parser.add_argument("--headless-check", action="store_true", help="Run automated unified desktop self-verification and exit")
+    args = parser.parse_args()
+
+    if args.headless_check:
+        return _run_headless_self_check(0 if args.port == 8000 else args.port)
+
+    _ensure_frontend_dist()
+    port = _find_free_port(args.port)
+    server, thread = _start_embedded_server(port)
+    try:
+        if not args.no_open:
+            open_desktop_console(port)
+        if os.name == "nt":
+            _run_windows_tray_loop(port, server)
+        else:
+            while thread.is_alive():
+                time.sleep(0.5)
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        server.should_exit = True
+        thread.join(timeout=8.0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

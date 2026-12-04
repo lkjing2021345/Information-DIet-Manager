@@ -334,3 +334,17 @@ export function reindexAcknowledgement(payload) {
     dim: payload.dim,
   }
 }
+
+export function pendingPairingsList(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !Array.isArray(payload.pending)) {
+    throw new Error('Invalid pending pairings response')
+  }
+  return payload.pending
+    .filter(item => item && typeof item.request_id === 'string' && typeof item.verification_code === 'string')
+    .map(item => ({
+      requestId: item.request_id,
+      clientName: String(item.client_name || 'Chrome Extension'),
+      verificationCode: item.verification_code,
+      expiresIn: Number.isSafeInteger(item.expires_in) ? item.expires_in : 0,
+    }))
+}

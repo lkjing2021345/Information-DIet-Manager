@@ -19,6 +19,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
 
 from .owned_work import WorkOwnerClosed
+from .static_ui import desktop_mode_enabled, is_public_ui_asset_request
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43,128}\Z")
 EXTENSION_ORIGIN = r"chrome-extension://[a-p]{32}"
@@ -28,6 +29,9 @@ BODY_LIMITS = {
     "/collect/batch": 256 * 1024,
     "/import": 10 * 1024 * 1024,
     "/data/restore": 20 * 1024 * 1024,
+    "/pair/request": 2 * 1024,
+    "/pair/claim": 2 * 1024,
+    "/desktop/exchange": 1024,
 }
 COLLECTOR_ROUTES = frozenset({
     ("/collect", "POST"),
@@ -261,12 +265,25 @@ class LocalAccessMiddleware:
 
             if scope["path"] == "/health" and scope["method"] == "GET":
                 return await self.app(scope, receive, protected_send)
-            role = security.role(headers.get(b"authorization", ""))
-            if role is None:
-                return await JSONResponse({"detail": "Local access key required"}, status_code=401,
-                                          headers={"WWW-Authenticate": "Bearer"})(scope, receive, protected_send)
-            if role == "collector" and (scope["path"], scope["method"]) not in COLLECTOR_ROUTES:
-                return await JSONResponse({"detail": "Admin access required"}, status_code=403)(scope, receive, protected_send)
+            if is_public_ui_asset_request(scope["path"], scope["method"]):
+                return await self.app(scope, receive, protected_send)
+            if (scope["path"], scope["method"]) in {("/pair/request", "POST"), ("/pair/claim", "POST")}:
+                if origin is None or (origin not in security.origins and not re.fullmatch(EXTENSION_ORIGIN, origin)):
+                    return await JSONResponse({"detail": "Origin required for pairing"}, status_code=403)(scope, receive, protected_send)
+                role = "pairing_handshake"
+            elif scope["path"] == "/desktop/exchange" and scope["method"] == "POST":
+                if not desktop_mode_enabled():
+                    return await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, protected_send)
+                if origin is None or origin not in security.origins:
+                    return await JSONResponse({"detail": "Desktop origin required"}, status_code=403)(scope, receive, protected_send)
+                role = "desktop_bootstrap"
+            else:
+                role = security.role(headers.get(b"authorization", ""))
+                if role is None:
+                    return await JSONResponse({"detail": "Local access key required"}, status_code=401,
+                                              headers={"WWW-Authenticate": "Bearer"})(scope, receive, protected_send)
+                if role == "collector" and (scope["path"], scope["method"]) not in COLLECTOR_ROUTES:
+                    return await JSONResponse({"detail": "Admin access required"}, status_code=403)(scope, receive, protected_send)
             scope["idm_role"] = role
             if work_owner.closing:
                 return await JSONResponse({"detail": "Service is shutting down; retry later"}, status_code=503,

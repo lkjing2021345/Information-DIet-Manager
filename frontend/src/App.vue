@@ -48,6 +48,19 @@
                   <button v-else type="button" class="interface-btn" @click="disconnect" data-testid="disconnect">{{ t.disconnect }}</button>
                   <button type="button" class="interface-btn ghost-btn" @click="probeHealth" :disabled="healthChecking" data-testid="check-health">{{ t.pingBtn }}</button>
                 </div>
+                <div v-if="connected" class="btn-row">
+                  <button type="button" class="interface-btn ghost-btn" @click="loadPendingPairings" :disabled="maintenance || pairingsLoading" data-testid="check-pairings">{{ pairingsLoading ? t.loading : t.checkPairingsBtn }}</button>
+                </div>
+                <ul v-if="connected && pendingPairings !== null" class="history-list" data-testid="pending-pairings">
+                  <li v-if="!pendingPairings.length" class="interface-hint">{{ t.noPendingPairings }}</li>
+                  <li v-for="req in pendingPairings" :key="req.requestId" class="history-row">
+                    <span>{{ req.clientName }} · <strong>{{ req.verificationCode }}</strong></span>
+                    <span>
+                      <button type="button" class="interface-btn" style="padding: 2px 8px; font-size: 0.74rem;" @click="resolvePairing(req.requestId, true)" :data-testid="'approve-pairing-' + req.requestId">{{ t.approvePairBtn }}</button>
+                      <button type="button" class="interface-btn danger-btn" style="padding: 2px 8px; font-size: 0.74rem; margin-left: 4px;" @click="resolvePairing(req.requestId, false)" :data-testid="'reject-pairing-' + req.requestId">{{ t.rejectPairBtn }}</button>
+                    </span>
+                  </li>
+                </ul>
                 <span class="interface-hint">{{ connected ? t.connected : t.disconnected }}</span>
               </form>
               <p v-if="connectionMessage" class="interface-hint" role="status">{{ connectionMessage }}</p>
@@ -333,7 +346,7 @@ import {
   analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage, safeHttpUrl,
   librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
   formatDwellDuration, attentionSummary, rankedSearchResults, similarItemsList,
-  inferenceEngineStatus, reindexAcknowledgement,
+  inferenceEngineStatus, reindexAcknowledgement, pendingPairingsList,
 } from './dashboard-data.js'
 
 const UI_PREFS_KEY = 'idm_ui_prefs_v1'
@@ -375,6 +388,8 @@ const copy = {
   zh: {
     connection: '连接本机服务', adminKey: '本机管理密钥（admin_token）', connect: '连接', disconnect: '断开并清除当前页面数据', connected: '已连接', disconnected: '尚未连接',
     serviceOnline: '服务在线', serviceOffline: '服务未响应', serviceChecking: '检测中', pingBtn: '探测服务',
+    checkPairingsBtn: '检查扩展配对请求', noPendingPairings: '当前无待审批的扩展配对请求。', approvePairBtn: '允许', rejectPairBtn: '拒绝',
+    pairApprovedMsg: '已授权扩展一键配对（仅只写采集权限）。', pairRejectedMsg: '已拒绝该扩展配对请求。',
     keyHint: '从本机服务启动时提示的密钥文件复制管理密钥。密钥仅在当前页面内存中保存；刷新后需要重新连接。',
     analysisConsole: '分析参数与全库概览', windowDaysLabel: '时间窗口', daysUnit: '天', timezoneLabel: '日期归属时区', localTzOption: '本地时区',
     cacheModeLabel: '快照计算策略', forceRecompute: '强制重算 (force=true)', reuseCache: '优先复用缓存 (force=false)',
@@ -423,6 +438,8 @@ const copy = {
   en: {
     connection: 'Connect to local service', adminKey: 'Local admin key (admin_token)', connect: 'Connect', disconnect: 'Disconnect and clear page data', connected: 'Connected', disconnected: 'Disconnected',
     serviceOnline: 'Service Online', serviceOffline: 'Unreachable', serviceChecking: 'Checking', pingBtn: 'Check Health',
+    checkPairingsBtn: 'Extension Pairings', noPendingPairings: 'No pending extension pairing requests.', approvePairBtn: 'Approve', rejectPairBtn: 'Reject',
+    pairApprovedMsg: 'Extension pairing approved (collector scope only).', pairRejectedMsg: 'Extension pairing rejected.',
     keyHint: 'Copy the admin key from the local file reported at service startup. It stays in page memory only; reconnect after refreshing.',
     analysisConsole: 'Analysis Options & Summary', windowDaysLabel: 'Window', daysUnit: 'days', timezoneLabel: 'Date Timezone', localTzOption: 'Local Timezone',
     cacheModeLabel: 'Snapshot Policy', forceRecompute: 'Force Recompute (force=true)', reuseCache: 'Reuse Valid Cache (force=false)',
@@ -489,7 +506,8 @@ const toggleTheme = () => { settings.isLightMode = !settings.isLightMode }
 function closeSettings() { showSettings.value = false; settingsButton.value?.focus() }
 
 let api
-try { api = createLocalApi(import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000') } catch { /* Show connection failure without sending keys anywhere. */ }
+const runtimeSameOrigin = typeof document !== 'undefined' && Boolean(document.querySelector('meta[name="idm-same-origin-api"]'))
+try { api = createLocalApi(import.meta.env.VITE_API_BASE_URL || (runtimeSameOrigin ? window.location.origin : 'http://127.0.0.1:8000')) } catch { /* Show connection failure without sending keys anywhere. */ }
 
 const serviceOnline = ref(null), healthChecking = ref(false)
 async function probeHealth() {
@@ -516,6 +534,7 @@ const activeFilterSummary = computed(() => {
 const summaryData = ref(null), summaryLoading = ref(false), historyData = ref(null), historyLoading = ref(false), summaryError = ref('')
 const attentionData = ref(null), attentionLoading = ref(false)
 const inferenceData = ref(null), inferenceLoading = ref(false)
+const pendingPairings = ref(null), pairingsLoading = ref(false)
 const rankedData = ref(null), rankedLoading = ref(false)
 const similarData = ref(null), similarLoading = ref(false)
 
@@ -586,7 +605,7 @@ function resetData({ preserveFilters = false } = {}) {
   recordsLoading.value = false; recordsError.value = false; recordsUpdatedAt.value = null; recordsRefreshed.value = false
   analysis.value = emptyAnalysis(); category.value = 'global'; deleteRecordId.value = ''
   summaryData.value = null; historyData.value = null; summaryError.value = ''
-  attentionData.value = null; inferenceData.value = null; rankedData.value = null; similarData.value = null
+  attentionData.value = null; inferenceData.value = null; pendingPairings.value = null; rankedData.value = null; similarData.value = null
   if (!preserveFilters) {
     filterDraft.q = ''; filterDraft.source = ''; filterDraft.mode = 'snapshot'
     activeFilters.q = ''; activeFilters.source = ''
@@ -773,6 +792,34 @@ async function reindexEmbeddings() {
   }, '', { clearView: false })
 }
 
+async function loadPendingPairings() {
+  if (!connected.value || maintenance.value || pairingsLoading.value) return
+  pairingsLoading.value = true; connectionMessage.value = ''
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.get('/pair/pending')
+    if (epoch === dataGeneration) pendingPairings.value = pendingPairingsList(data)
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') { disconnect(); connectionMessage.value = t.value.keyError }
+    else if (epoch === dataGeneration && error.name !== 'AbortError') connectionMessage.value = t.value.failedOperation
+  } finally {
+    pairingsLoading.value = false
+  }
+}
+
+async function resolvePairing(requestId, approve) {
+  if (!connected.value || maintenance.value) return
+  try {
+    const route = approve ? `/pair/approve/${requestId}` : `/pair/reject/${requestId}`
+    const confirmHeader = approve ? 'approve-pairing' : 'reject-pairing'
+    await api.post(route, undefined, { headers: { 'X-IDM-Confirm': confirmHeader } })
+    connectionMessage.value = approve ? t.value.pairApprovedMsg : t.value.pairRejectedMsg
+    await loadPendingPairings()
+  } catch {
+    connectionMessage.value = t.value.failedOperation
+  }
+}
+
 async function loadSimilarRecords(id) {
   if (!connected.value || maintenance.value || !id || similarLoading.value) return
   similarLoading.value = true
@@ -938,7 +985,22 @@ const resize = () => charts?.resize()
 onMounted(() => {
   charts = createCyberCharts({ pie: pieRef.value, graph: graphRef.value, repetition: repeatRef.value, sentiment: sentimentRef.value }, key => { category.value = key })
   updateCharts(); window.addEventListener('resize', resize)
-  probeHealth()
+  const rawHash = window.location.hash || ''
+  if (rawHash.startsWith('#idm-bootstrap=')) {
+    const bootstrapCode = decodeURIComponent(rawHash.slice('#idm-bootstrap='.length)).trim()
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    if (api && bootstrapCode) {
+      pairing.value = true
+      api.exchangeDesktopBootstrap(bootstrapCode)
+        .then(() => { connected.value = true; serviceOnline.value = true; return fetchRecords() })
+        .catch(() => { probeHealth() })
+        .finally(() => { pairing.value = false })
+    } else {
+      probeHealth()
+    }
+  } else {
+    probeHealth()
+  }
   timer = setInterval(() => { if (!drawerOpen.value && !showSettings.value) fetchRecords(false, true) }, 30000)
 })
 onUnmounted(() => {

@@ -138,6 +138,20 @@ async function run() {
   popup.once('dialog', dialog => dialog.accept()); await popup.locator('#clearBtn').click();
   await until(async () => (await status()).queueSize === 0, 'clear queue');
   pass('popup pause stays usable during request and clear removes only pending queue');
+  await popup.locator('#apiToken').fill('');
+  await popup.locator('#endpoint').fill(api + '/collect');
+  await popup.locator('#saveBtn').click();
+  await until(async () => !(await status()).paired, 'unpaired before 1-click handshake');
+  await popup.locator('#pairBtn').click();
+  await until(async () => (await popup.locator('#pairHint').textContent()).includes('校验码：'), '1-click PKCE pairing initiated');
+  const pendingList = (await (await fetch(api + '/pair/pending', { headers: authHeaders })).json()).pending;
+  assert.equal(pendingList.length, 1);
+  assert.ok((await popup.locator('#pairHint').textContent()).includes(pendingList[0].verification_code));
+  assert.equal((await fetch(`${api}/pair/approve/${pendingList[0].request_id}`, {
+    method: 'POST', headers: { ...authHeaders, 'X-IDM-Confirm': 'approve-pairing' },
+  })).status, 200);
+  await until(async () => (await status()).paired && (await popup.locator('#apiToken').inputValue()) === collectorKey, '1-click PKCE pairing auto-receives collector key');
+  pass('extension popup 1-click PKCE handshake pairs collector key without manual copy-paste');
   await popup.screenshot({ path: path.join(artifacts, 'popup.png'), fullPage: true });
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(artifacts, 'verification.json'), JSON.stringify({ browser: context.browser()?.version(), checks, temporaryData: true }, null, 2));

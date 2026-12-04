@@ -51,16 +51,25 @@ from .ingestion_parsers import (
 )
 from .item_pagination import read_cursor_page
 from .local_analysis_pipeline import execute_local_lightweight_pipeline
-from .local_inference import active_embedding_spec, embed_texts, get_inference_status
+from .local_inference import (
+    active_embedding_spec,
+    active_onnx_analysis_signature,
+    embed_texts,
+    get_inference_status,
+)
 from .models import (
+    DesktopExchangePayload,
     IngestAck,
     IngestItem,
     IngestRequest,
     MAX_INGEST_TS,
+    PairingClaimPayload,
+    PairingRequestPayload,
     VisitTelemetryAck,
     VisitTelemetryRequest,
 )
 from .owned_work import WorkOwner, run_owned_sync
+from .pairing import GLOBAL_PAIRING
 from .search_engine import (
     close_search_sidecar,
     find_related_items,
@@ -69,6 +78,7 @@ from .search_engine import (
     search_items,
 )
 from .security import LocalAccessMiddleware, LocalSecurity, process_ownership
+from .static_ui import desktop_mode_enabled, serve_ui_asset
 from .training_export import (
     EXPORT_CSV_COLUMNS,
     TRAINING_CSV_COLUMNS,
@@ -190,6 +200,39 @@ def _upsert_embedding(
             _now_ms(),
         ),
     )
+
+
+_DEFAULT_UPSERT_EMBEDDING = _upsert_embedding
+
+
+def _upsert_embeddings_batch(
+    conn: Any, batch_rows: List[Tuple[int, Optional[str], Optional[str]]]
+) -> None:
+    if not batch_rows:
+        return
+    now_ms = _now_ms()
+    step = 128
+    for start in range(0, len(batch_rows), step):
+        chunk = batch_rows[start : start + step]
+        inputs = [_embedding_input_text(title, text) for _id, title, text in chunk]
+        vectors, model_id, dim = embed_texts(inputs, db_path=db.DB_PATH)
+        params = [
+            (item_id, _vector_to_blob(vec), None, model_id, dim, now_ms)
+            for (item_id, _t, _b), vec in zip(chunk, vectors)
+        ]
+        conn.executemany(
+            """
+            INSERT INTO embeddings (item_id, vector, vector_path, model, dim, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(item_id) DO UPDATE SET
+                vector=excluded.vector,
+                vector_path=excluded.vector_path,
+                model=excluded.model,
+                dim=excluded.dim,
+                created_at=excluded.created_at
+            """,
+            params,
+        )
 
 
 def _backfill_missing_embeddings(conn: Any, limit: int = 2000) -> int:
@@ -720,15 +763,20 @@ def insert_items(items: Iterable[IngestItem], *, connection=None, preserve_text:
     with (get_conn() if connection is None else nullcontext(connection)) as conn:
         if connection is None:
             conn.execute("BEGIN IMMEDIATE")
+        pending_embeddings: List[Tuple[int, Optional[str], Optional[str]]] = []
+        use_batch_embed = _upsert_embedding is _DEFAULT_UPSERT_EMBEDDING
         for item in items:
             row = _row_from_item(item, preserve_text=True) if preserve_text else _row_from_item(item)
             cur = conn.execute(sql, row)
             if cur.rowcount == 1:
                 inserted += 1
                 item_id = int(cur.lastrowid)
-                _upsert_embedding(
-                    conn, item_id, row.get("title"), row.get("text")
-                )
+                if use_batch_embed:
+                    pending_embeddings.append((item_id, row.get("title"), row.get("text")))
+                else:
+                    _upsert_embedding(
+                        conn, item_id, row.get("title"), row.get("text")
+                    )
             else:
                 duplicates += 1
                 existing = conn.execute(
@@ -745,6 +793,8 @@ def insert_items(items: Iterable[IngestItem], *, connection=None, preserve_text:
                     source=str(row["source"]),
                     now_ms=int(row["created_at"]),
                 )
+        if pending_embeddings:
+            _upsert_embeddings_batch(conn, pending_embeddings)
     return inserted, duplicates
 
 
@@ -1313,6 +1363,9 @@ def _run_full_analysis_snapshot(*, force, from_ts, to_ts, limit_rows):
             "schema_version": 2,
             "dataset": item_state,
         }
+        onnx_sig = active_onnx_analysis_signature(db.DB_PATH)
+        if onnx_sig is not None:
+            job_key["onnx_models"] = onnx_sig
         input_hash = _stable_hash_payload(job_key)
 
         if not force:
@@ -1628,6 +1681,9 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
         }
         if resolved_offset != 0:
             job_key["tz_offset_minutes"] = resolved_offset
+        onnx_sig = active_onnx_analysis_signature(db.DB_PATH)
+        if onnx_sig is not None:
+            job_key["onnx_models"] = onnx_sig
         input_hash = _stable_hash_payload(job_key)
 
     # Release the read snapshot before writing job/cache metadata.
@@ -1839,6 +1895,101 @@ async def reindex_embeddings(
     limit: int = Query(5000, ge=1, le=50000),
 ) -> Dict[str, Any]:
     return await run_owned_sync(_reindex_embeddings_sync, force=force, limit=limit)
+
+
+@app.post("/pair/request")
+def request_extension_pairing(payload: PairingRequestPayload, request: Request) -> Dict[str, Any]:
+    origin = (request.headers.get("origin") or "").strip()
+    if not origin:
+        raise HTTPException(status_code=403, detail="Origin required for pairing")
+    try:
+        return GLOBAL_PAIRING.create_pairing_request(
+            origin=origin,
+            client_name=payload.client_name,
+            code_challenge=payload.code_challenge,
+        )
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid pairing challenge")
+    except OverflowError:
+        raise HTTPException(status_code=429, detail="Too many pending pairing requests; approve or wait")
+
+
+@app.post("/pair/claim")
+def claim_extension_pairing(payload: PairingClaimPayload, request: Request) -> Dict[str, Any]:
+    origin = (request.headers.get("origin") or "").strip()
+    if not origin:
+        raise HTTPException(status_code=403, detail="Origin required for pairing")
+    try:
+        status_label, vcode = GLOBAL_PAIRING.claim(
+            request_id=payload.request_id,
+            code_verifier=payload.code_verifier,
+            origin=origin,
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Pairing verification failed")
+
+    if status_label == "approved":
+        security = request.app.state.security
+        return {
+            "status": "approved",
+            "collector_token": security.collector_token,
+        }
+    return {
+        "status": status_label,
+        "verification_code": vcode,
+    }
+
+
+@app.get("/pair/pending")
+def list_pending_pairings() -> Dict[str, Any]:
+    return {"pending": GLOBAL_PAIRING.list_pending()}
+
+
+@app.post("/pair/approve/{request_id}")
+def approve_extension_pairing(request_id: str, request: Request) -> Dict[str, Any]:
+    if request.headers.get("X-IDM-Confirm") != "approve-pairing":
+        raise HTTPException(status_code=400, detail="Explicit operation confirmation required")
+    if not GLOBAL_PAIRING.resolve(request_id, approve=True):
+        raise HTTPException(status_code=404, detail="Pairing request not found or expired")
+    return {"approved": True, "request_id": request_id}
+
+
+@app.post("/pair/reject/{request_id}")
+def reject_extension_pairing(request_id: str, request: Request) -> Dict[str, Any]:
+    if request.headers.get("X-IDM-Confirm") != "reject-pairing":
+        raise HTTPException(status_code=400, detail="Explicit operation confirmation required")
+    if not GLOBAL_PAIRING.resolve(request_id, approve=False):
+        raise HTTPException(status_code=404, detail="Pairing request not found or expired")
+    return {"rejected": True, "request_id": request_id}
+
+
+@app.post("/desktop/exchange")
+def exchange_desktop_bootstrap(payload: DesktopExchangePayload, request: Request) -> Dict[str, Any]:
+    if not desktop_mode_enabled():
+        raise HTTPException(status_code=404, detail="Not Found")
+    origin = (request.headers.get("origin") or "").strip()
+    if not GLOBAL_PAIRING.consume_desktop_bootstrap(payload.bootstrap_code, origin=origin):
+        raise HTTPException(status_code=403, detail="Bootstrap ticket invalid or expired")
+    return {"admin_token": request.app.state.security.admin_token}
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/index.html", include_in_schema=False)
+@app.get("/vite.svg", include_in_schema=False)
+@app.get("/favicon.ico", include_in_schema=False)
+def serve_root_ui(request: Request) -> Response:
+    res = serve_ui_asset(request.url.path)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return res
+
+
+@app.get("/assets/{asset_name}", include_in_schema=False)
+def serve_bundle_asset(asset_name: str) -> Response:
+    res = serve_ui_asset(f"/assets/{asset_name}")
+    if res is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return res
 
 
 @app.get("/export/lsj")

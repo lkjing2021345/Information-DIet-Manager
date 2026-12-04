@@ -386,9 +386,22 @@ def execute_local_lightweight_pipeline(
         })
 
     if cls_onnx is not None and unmatched_indices:
+        canonical_map = {
+            "news": "News",
+            "entertainment": "Entertainment",
+            "learning": "Learning",
+            "social": "Social",
+            "shopping": "Shopping",
+            "tools": "Tools",
+            "other": "Other",
+            "ent": "Entertainment",
+            "edu": "Learning",
+            "soc": "Social",
+        }
         preds = cls_onnx.predict_batch(unmatched_inputs)
         for row_idx, (pred_label, pred_conf, _dist) in zip(unmatched_indices, preds):
-            prepared[row_idx]["category"] = pred_label or "Other"
+            norm_cat = canonical_map.get(str(pred_label or "").strip().lower(), str(pred_label or "Other"))
+            prepared[row_idx]["category"] = norm_cat
             prepared[row_idx]["confidence"] = float(pred_conf)
 
     if sent_onnx is not None:

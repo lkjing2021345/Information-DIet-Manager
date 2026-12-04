@@ -21,7 +21,7 @@ from pathlib import Path
 import re
 import threading
 import unicodedata
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Pattern, Sequence, Tuple
 
 try:
     import numpy as _np  # type: ignore
@@ -53,7 +53,7 @@ _BILINGUAL_CONCEPTS: Tuple[Tuple[int, Tuple[str, ...]], ...] = (
     (0, ("llm", "transformer", "gpt", "大模型", "语言模型", "生成式", "注意力机制", "kv cache", "rag", "agent", "智能体", "prompt", "微调", "lora")),
     (1, ("machine learning", "deep learning", "neural", "机器学习", "深度学习", "神经网络", "梯度", "反向传播", "过拟合", "损失函数", "训练", "数据集", "embedding", "向量")),
     (2, ("inference", "quantiz", "onnx", "tensorrt", "low-latency", "推理", "量化", "蒸馏", "算子", "吞吐", "低延迟", "端侧", "部署优化", "int8", "fp16")),
-    (3, ("rust", "tokio", "async", "concurrency", "系统编程", "异步", "协程", "并发", "多线程", "锁", "无锁", "内存安全", "生命周期", "所有权")),
+    (3, ("rust", "tokio", "async", "concurrency", "系统编程", "异步", "协程", "并发", "多线程", "死锁", "互斥锁", "无锁", "内存安全", "生命周期", "所有权")),
     (4, ("kernel", "linux", "operating system", "simd", "avx", "内核", "操作系统", "调度器", "零拷贝", "内存池", "系统调用", "虚拟内存", "中断", "缓存行")),
     (5, ("database", "sqlite", "postgres", "mysql", "fts5", "数据库", "索引", "事务", "存储引擎", "查询优化", "向量检索", "全文检索", "wal", "b-tree", "sql")),
     (6, ("frontend", "vue", "react", "typescript", "javascript", "css", "vite", "前端", "组件", "渲染", "浏览器", "状态管理", "响应式", "echarts", "可视化")),
@@ -423,6 +423,24 @@ class OnnxSequenceClassifier:
 
 
 _CJK_STOP_UNIGRAMS = frozenset("的了在是和与及或着被把让给向从对等个中上下来去到说要会可也就都而及于")
+_SHORT_ASCII_CONCEPT_RE = re.compile(r"^[a-z0-9/+-]{1,5}$")
+
+
+def _compile_concept_patterns() -> Tuple[Tuple[int, Pattern[str]], ...]:
+    compiled = []
+    for dim_idx, keywords in _BILINGUAL_CONCEPTS:
+        frags = []
+        for kw in keywords:
+            esc = re.escape(kw)
+            if _SHORT_ASCII_CONCEPT_RE.fullmatch(kw):
+                frags.append(rf"(?<![a-z0-9]){esc}(?![a-z0-9])")
+            else:
+                frags.append(esc)
+        compiled.append((dim_idx, re.compile("|".join(frags))))
+    return tuple(compiled)
+
+
+_COMPILED_CONCEPT_PATTERNS = _compile_concept_patterns()
 
 
 def compute_concept_embedding(text: str) -> List[float]:
@@ -432,15 +450,13 @@ def compute_concept_embedding(text: str) -> List[float]:
         return vec
     lowered = text.lower()
 
-    # 1. Cross-lingual semantic concept subspace (dims 0..63), independently L2-normalized
+    # 1. Cross-lingual semantic concept subspace (dims 0..63), word-boundary safe & L2-normalized
     concept_vec = [0.0] * CONCEPT_DIMS
-    for dim_idx, keywords in _BILINGUAL_CONCEPTS:
-        hits = 0
-        for kw in keywords:
-            if kw in lowered:
-                hits += 1
-        if hits > 0:
-            concept_vec[dim_idx] = 1.0 + 0.45 * math.log1p(hits - 1)
+    for dim_idx, pattern in _COMPILED_CONCEPT_PATTERNS:
+        matches = pattern.findall(lowered)
+        if matches:
+            unique_hits = len(set(matches))
+            concept_vec[dim_idx] = 1.0 + 0.45 * math.log1p(unique_hits - 1)
     concept_norm = math.sqrt(math.fsum(v * v for v in concept_vec))
 
     # 2. Multi-granularity lexical signed random projection subspace (dims 64..255)
@@ -567,6 +583,25 @@ def embed_texts(
         DEFAULT_CONCEPT_EMBEDDING_MODEL,
         DEFAULT_CONCEPT_EMBEDDING_DIM,
     )
+
+
+def active_onnx_analysis_signature(db_path: Optional[Path] = None) -> Optional[Dict[str, str]]:
+    """Return file-stat fingerprint of active ONNX models, or None when none are mounted."""
+    if _ort is None or _np is None:
+        return None
+    sig: Dict[str, str] = {}
+    for slot, env_var in (
+        ("embedding", "IDM_EMBEDDING_MODEL_PATH"),
+        ("classifier", "IDM_CLASSIFIER_MODEL_PATH"),
+        ("sentiment", "IDM_SENTIMENT_MODEL_PATH"),
+    ):
+        raw = (os.environ.get(env_var) or "").strip()
+        cand = Path(raw).expanduser() if raw else (_default_models_root(db_path) / slot)
+        onnx_f = resolve_onnx_file(cand)
+        if onnx_f is not None:
+            st = onnx_f.stat()
+            sig[slot] = f"{onnx_f.name}:{st.st_size}:{st.st_mtime_ns}"
+    return sig or None
 
 
 def get_inference_status(conn: Any, db_path: Path) -> Dict[str, Any]:
