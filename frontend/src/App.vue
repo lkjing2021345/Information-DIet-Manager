@@ -85,6 +85,7 @@
               <div class="console-group">
                 <div class="btn-row">
                   <button type="button" class="interface-btn" @click="runLibrarySummary" :disabled="maintenance || summaryLoading" data-testid="run-summary">{{ summaryLoading ? t.loading : t.runSummary }}</button>
+                  <button type="button" class="interface-btn ghost-btn" @click="runAttentionSummary" :disabled="maintenance || attentionLoading" data-testid="run-attention">{{ attentionLoading ? t.loading : t.runAttention }}</button>
                   <button type="button" class="interface-btn ghost-btn" @click="loadAnalysisHistory" :disabled="maintenance || historyLoading" data-testid="load-history">{{ historyLoading ? t.loading : t.loadHistory }}</button>
                 </div>
                 <div v-if="summaryData" class="mini-stat-box" data-testid="library-summary">
@@ -94,6 +95,16 @@
                   </div>
                   <div class="mini-pills">
                     <span v-for="(val, chKey) in summaryData.channels" :key="chKey" class="mini-pill">{{ t.channelNames[chKey] || chKey }}: {{ val }}</span>
+                  </div>
+                </div>
+                <div v-if="attentionData" class="mini-stat-box" data-testid="attention-summary">
+                  <div class="mini-stat-row">
+                    <span>{{ t.attVisits }}: <strong>{{ attentionData.totalVisits }}</strong></span>
+                    <span>{{ t.attDwell }}: <strong>{{ formatDwellDuration(attentionData.totalDwellMs) || '—' }}</strong></span>
+                  </div>
+                  <div class="mini-stat-row">
+                    <span>{{ t.attDeep }}: <strong>{{ attentionData.deepPercent !== null ? `${attentionData.deepPercent}%` : '—' }}</strong></span>
+                    <span>{{ t.attSwitch }}: <strong>{{ attentionData.switchPercent !== null ? `${attentionData.switchPercent}%` : '—' }}</strong></span>
                   </div>
                 </div>
                 <ul v-if="historyData" class="history-list" data-testid="analysis-history">
@@ -145,16 +156,31 @@
               <div class="console-group">
                 <div class="setting-item compact-bottom">
                   <label for="records-query">{{ t.searchLabel }}</label>
-                  <input id="records-query" type="search" v-model="filterDraft.q" :placeholder="t.searchPlaceholder" maxlength="200" :disabled="maintenance || recordsLoading" @keydown.enter.prevent="applyRecordFilters" data-testid="records-query">
-                  <select v-model="filterDraft.source" :aria-label="t.sourceFilterLabel" :disabled="maintenance || recordsLoading" data-testid="records-source">
-                    <option value="">{{ t.allSources }}</option>
-                    <option value="plugin">{{ t.plugin }}</option>
-                    <option value="import">{{ t.imported }}</option>
-                  </select>
-                  <div class="btn-row">
-                    <button type="button" class="interface-btn" @click="applyRecordFilters" :disabled="maintenance || recordsLoading" data-testid="apply-filter">{{ t.filterBtn }}</button>
-                    <button type="button" class="interface-btn ghost-btn" @click="clearRecordFilters" :disabled="maintenance || recordsLoading || (!hasActiveFilters && !filterDraft.q && !filterDraft.source)" data-testid="clear-filter">{{ t.resetFilterBtn }}</button>
+                  <input id="records-query" type="search" v-model="filterDraft.q" :placeholder="t.searchPlaceholder" maxlength="200" :disabled="maintenance || recordsLoading || rankedLoading" @keydown.enter.prevent="applyRecordFilters" data-testid="records-query">
+                  <div class="dual-row">
+                    <select v-model="filterDraft.mode" :aria-label="t.searchModeLabel" :disabled="maintenance || recordsLoading || rankedLoading" data-testid="search-mode">
+                      <option value="snapshot">{{ t.searchModes.snapshot }}</option>
+                      <option value="hybrid">{{ t.searchModes.hybrid }}</option>
+                      <option value="semantic">{{ t.searchModes.semantic }}</option>
+                      <option value="fts">{{ t.searchModes.fts }}</option>
+                    </select>
+                    <select v-model="filterDraft.source" :aria-label="t.sourceFilterLabel" :disabled="maintenance || recordsLoading || rankedLoading" data-testid="records-source">
+                      <option value="">{{ t.allSources }}</option>
+                      <option value="plugin">{{ t.plugin }}</option>
+                      <option value="import">{{ t.imported }}</option>
+                    </select>
                   </div>
+                  <div class="btn-row">
+                    <button type="button" class="interface-btn" @click="applyRecordFilters" :disabled="maintenance || recordsLoading || rankedLoading" data-testid="apply-filter">{{ t.filterBtn }}</button>
+                    <button type="button" class="interface-btn ghost-btn" @click="clearRecordFilters" :disabled="maintenance || recordsLoading || rankedLoading || (!hasActiveFilters && !filterDraft.q && !filterDraft.source && !rankedData)" data-testid="clear-filter">{{ t.resetFilterBtn }}</button>
+                  </div>
+                  <ul v-if="rankedData" class="history-list" data-testid="ranked-search-results">
+                    <li v-if="!rankedData.items.length" class="interface-hint">{{ t.noRecords }}</li>
+                    <li v-for="hit in rankedData.items" :key="hit.id" class="history-row">
+                      <span>{{ (hit.title || t.untitled).slice(0, 26) }}</span>
+                      <span>{{ hit.search_meta?.match_type || rankedData.mode }} · {{ hit.search_meta?.score?.toFixed?.(3) ?? '—' }}</span>
+                    </li>
+                  </ul>
                 </div>
               </div>
               <p class="interface-hint">{{ t.backupHint }}</p>
@@ -187,6 +213,14 @@
                   <option value="">{{ t.chooseRecord }}</option><option v-for="item in records.items" :key="item.id" :value="String(item.id)">{{ item.id }} · {{ item.title || t.untitled }}</option>
                 </select>
                 <p class="interface-hint">{{ t.selectionHint }}</p>
+                <button type="button" class="interface-btn ghost-btn" @click="loadSimilarRecords(deleteRecordId)" :disabled="maintenance || !deleteRecordId || similarLoading" data-testid="find-similar">{{ similarLoading ? t.loading : t.findSimilarBtn }}</button>
+                <ul v-if="similarData" class="history-list" data-testid="similar-records">
+                  <li v-if="!similarData.items.length" class="interface-hint">{{ t.noSimilar }}</li>
+                  <li v-for="sim in similarData.items" :key="sim.id" class="history-row">
+                    <span>{{ (sim.title || t.untitled).slice(0, 28) }}</span>
+                    <span>{{ sim.similarity_score != null ? `${Math.round(sim.similarity_score * 100)}%` : '—' }}</span>
+                  </li>
+                </ul>
                 <div class="btn-row">
                   <button class="interface-btn" @click="deleteRecord(deleteRecordId)" :disabled="maintenance || !deleteRecordId" data-testid="delete-record">{{ t.deleteRecord }}</button>
                   <button class="interface-btn danger-btn" @click="deleteAll" :disabled="maintenance" data-testid="delete-all">{{ t.deleteAll }}</button>
@@ -259,7 +293,13 @@
                 </div>
                 <a v-if="safeHttpUrl(item.url)" :href="safeHttpUrl(item.url)" target="_blank" rel="noopener noreferrer" class="title">{{ item.title || t.untitled }}</a><span v-else class="title">{{ item.title || t.untitled }}</span>
                 <p v-if="excerptOf(item)" class="record-excerpt">{{ excerptOf(item) }}</p>
-                <div class="timeline-tags-row"><span class="source-tag">{{ t.source }}: {{ sourceLabel(item.source) }}</span><span v-if="item.channel" class="source-tag">{{ t.channel }}: {{ item.channel }}</span></div>
+                <div class="timeline-tags-row">
+                  <span class="source-tag">{{ t.source }}: {{ sourceLabel(item.source) }}</span>
+                  <span v-if="item.channel" class="source-tag">{{ t.channel }}: {{ item.channel }}</span>
+                  <span v-if="item.attention?.visit_count >= 2" class="source-tag">{{ t.visitsBadge.replace('{n}', item.attention.visit_count) }}</span>
+                  <span v-if="formatDwellDuration(item.attention?.total_dwell_ms)" class="source-tag">{{ t.dwellBadge }}: {{ formatDwellDuration(item.attention.total_dwell_ms) }}</span>
+                  <span v-if="item.attention?.max_scroll_pct != null" class="source-tag">{{ t.scrollBadge }}: {{ item.attention.max_scroll_pct }}%</span>
+                </div>
               </div>
             </li></ul>
           </div>
@@ -278,6 +318,7 @@ import { createLocalApi } from './local-api.js'
 import {
   analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage, safeHttpUrl,
   librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
+  formatDwellDuration, attentionSummary, rankedSearchResults, similarItemsList,
 } from './dashboard-data.js'
 
 const UI_PREFS_KEY = 'idm_ui_prefs_v1'
@@ -322,7 +363,8 @@ const copy = {
     keyHint: '从本机服务启动时提示的密钥文件复制管理密钥。密钥仅在当前页面内存中保存；刷新后需要重新连接。',
     analysisConsole: '分析参数与全库概览', windowDaysLabel: '时间窗口', daysUnit: '天', timezoneLabel: '日期归属时区', localTzOption: '本地时区',
     cacheModeLabel: '快照计算策略', forceRecompute: '强制重算 (force=true)', reuseCache: '优先复用缓存 (force=false)',
-    runSummary: '计算全库概览', loadHistory: '最近运行记录', summaryTotal: '全库页面', summaryRepeat: '内容哈希重复率',
+    runSummary: '计算全库概览', runAttention: '注意力时序', loadHistory: '最近运行记录', summaryTotal: '全库页面', summaryRepeat: '内容哈希重复率',
+    attVisits: '窗口访问流水', attDwell: '累计可见阅读', attDeep: '深度精读比', attSwitch: '高频跳切比',
     channelNames: { ent: '娱乐', edu: '学习', news: '新闻', soc: '社交', other: '其他' }, noHistory: '尚无运行历史记录。',
     ioConsole: '增量导入与多格式导出', ioHint: '支持导入 CSV / JSON / JSONL（上限 10 MiB），或按分析/原始/脱敏训练视图导出。',
     importLabel: '选择待导入文件', importBtn: '增量导入记录', largeImport: '导入文件超过 10 MiB 上限。',
@@ -331,7 +373,10 @@ const copy = {
     exportViews: { analysis: '分析视图', raw: '原始字段', training: '脱敏训练' },
     exportDone: '数据导出下载已发起。',
     dataManagement: '数据筛选与生命周期', searchLabel: '服务端记录检索', searchPlaceholder: '搜索标题 / URL / 正文摘要…',
+    searchModeLabel: '检索模式', searchModes: { snapshot: '快照筛选', hybrid: '混合语义', semantic: '纯向量召回', fts: 'BM25 全文' },
     sourceFilterLabel: '来源筛选', allSources: '全部来源', filterBtn: '应用筛选', resetFilterBtn: '重置筛选',
+    findSimilarBtn: '探索语义相似页面', noSimilar: '暂无高于阈值的相似页面记录。',
+    visitsBadge: '访问 {n} 次', dwellBadge: '阅读', scrollBadge: '完读',
     activeFilterBadge: '当前记录筛选', filteredPages: '条匹配页面记录', filteredShort: '筛选视图',
     backup: '下载页面记录备份', restoreFile: '选择备份文件', restore: '替换恢复', restoreMergeBtn: '增量合并恢复', deleteAll: '删除全部已保存记录', deleteRecord: '删除此记录',
     backupScopeLabel: '备份范围', backupScopeAll: '全量记录', backupScopeWindow: '近 {n} 天窗口',
@@ -364,7 +409,8 @@ const copy = {
     keyHint: 'Copy the admin key from the local file reported at service startup. It stays in page memory only; reconnect after refreshing.',
     analysisConsole: 'Analysis Options & Summary', windowDaysLabel: 'Window', daysUnit: 'days', timezoneLabel: 'Date Timezone', localTzOption: 'Local Timezone',
     cacheModeLabel: 'Snapshot Policy', forceRecompute: 'Force Recompute (force=true)', reuseCache: 'Reuse Valid Cache (force=false)',
-    runSummary: 'Library Summary', loadHistory: 'Run History', summaryTotal: 'Total Pages', summaryRepeat: 'Content Duplicate Ratio',
+    runSummary: 'Library Summary', runAttention: 'Attention Stats', loadHistory: 'Run History', summaryTotal: 'Total Pages', summaryRepeat: 'Content Duplicate Ratio',
+    attVisits: 'Window Visits', attDwell: 'Active Dwell', attDeep: 'Deep Read', attSwitch: 'Rapid Switch',
     channelNames: { ent: 'Ent', edu: 'Edu', news: 'News', soc: 'Social', other: 'Other' }, noHistory: 'No analysis history rows yet.',
     ioConsole: 'Incremental Import & Export', ioHint: 'Import CSV / JSON / JSONL (up to 10 MiB), or export records in analysis, raw, or training view.',
     importLabel: 'Choose import file', importBtn: 'Import Records', largeImport: 'Import file exceeds 10 MiB limit.',
@@ -373,7 +419,10 @@ const copy = {
     exportViews: { analysis: 'Analysis', raw: 'Raw Fields', training: 'Training' },
     exportDone: 'Dataset export download started.',
     dataManagement: 'Record Filter & Lifecycle', searchLabel: 'Server-side Search', searchPlaceholder: 'Search title / URL / text…',
+    searchModeLabel: 'Search Mode', searchModes: { snapshot: 'Snapshot', hybrid: 'Hybrid RRF', semantic: 'Semantic', fts: 'BM25 FTS' },
     sourceFilterLabel: 'Source Filter', allSources: 'All sources', filterBtn: 'Apply Filter', resetFilterBtn: 'Reset',
+    findSimilarBtn: 'Find Similar Pages', noSimilar: 'No similar pages above threshold.',
+    visitsBadge: '{n} visits', dwellBadge: 'Read', scrollBadge: 'Scroll',
     activeFilterBadge: 'Active Filter', filteredPages: 'matching page records', filteredShort: 'Filtered',
     backup: 'Download page-record backup', restoreFile: 'Select backup', restore: 'Replace from backup', restoreMergeBtn: 'Merge from backup', deleteAll: 'Delete all saved records', deleteRecord: 'Delete this record',
     backupScopeLabel: 'Backup Scope', backupScopeAll: 'All Records', backupScopeWindow: 'Last {n}d Window',
@@ -435,7 +484,7 @@ const maintenance = ref(false), maintenanceMessage = ref(''), restoreFile = ref(
 const analysisOptions = reactive({ days: 7, timezone: 'utc', cacheMode: 'force' })
 const exportOptions = reactive({ view: 'analysis', fmt: 'csv' })
 const backupOptions = reactive({ scope: 'all', restoreMode: 'replace' })
-const filterDraft = reactive({ q: '', source: '' })
+const filterDraft = reactive({ q: '', source: '', mode: 'snapshot' })
 const activeFilters = reactive({ q: '', source: '' })
 const hasActiveFilters = computed(() => Boolean(activeFilters.q || activeFilters.source))
 const activeFilterSummary = computed(() => {
@@ -446,6 +495,9 @@ const activeFilterSummary = computed(() => {
 })
 
 const summaryData = ref(null), summaryLoading = ref(false), historyData = ref(null), historyLoading = ref(false), summaryError = ref('')
+const attentionData = ref(null), attentionLoading = ref(false)
+const rankedData = ref(null), rankedLoading = ref(false)
+const similarData = ref(null), similarLoading = ref(false)
 
 let dataGeneration = 0
 const emptyRecords = () => ({ items: [], total: null, page: 0, pageSize: 50, hasMore: false, nextCursor: null, snapshotAt: null })
@@ -514,8 +566,9 @@ function resetData({ preserveFilters = false } = {}) {
   recordsLoading.value = false; recordsError.value = false; recordsUpdatedAt.value = null; recordsRefreshed.value = false
   analysis.value = emptyAnalysis(); category.value = 'global'; deleteRecordId.value = ''
   summaryData.value = null; historyData.value = null; summaryError.value = ''
+  attentionData.value = null; rankedData.value = null; similarData.value = null
   if (!preserveFilters) {
-    filterDraft.q = ''; filterDraft.source = ''
+    filterDraft.q = ''; filterDraft.source = ''; filterDraft.mode = 'snapshot'
     activeFilters.q = ''; activeFilters.source = ''
   }
 }
@@ -655,24 +708,74 @@ async function loadAnalysisHistory() {
   }
 }
 
+async function runAttentionSummary() {
+  if (!connected.value || maintenance.value || attentionLoading.value) return
+  attentionLoading.value = true; summaryError.value = ''
+  const epoch = dataGeneration
+  const params = { days: analysisOptions.days }
+  if (analysisOptions.timezone === 'local') params.tz_offset_minutes = -new Date().getTimezoneOffset()
+  try {
+    const { data } = await api.get('/dashboard/attention', { params })
+    if (epoch === dataGeneration) attentionData.value = attentionSummary(data)
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') { disconnect(); connectionMessage.value = t.value.keyError }
+    else if (epoch === dataGeneration && error.name !== 'AbortError') summaryError.value = t.value.failedOperation
+  } finally {
+    attentionLoading.value = false
+  }
+}
+
+async function loadSimilarRecords(id) {
+  if (!connected.value || maintenance.value || !id || similarLoading.value) return
+  similarLoading.value = true
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.get(`/items/${id}/similar`, { params: { limit: 5 } })
+    if (epoch === dataGeneration) similarData.value = similarItemsList(data)
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') { disconnect(); connectionMessage.value = t.value.keyError }
+    else if (epoch === dataGeneration && error.name !== 'AbortError') maintenanceMessage.value = t.value.failedOperation
+  } finally {
+    similarLoading.value = false
+  }
+}
+
 async function applyRecordFilters() {
   if (!connected.value || maintenance.value) return
-  activeFilters.q = filterDraft.q.trim()
+  const query = filterDraft.q.trim()
+  deleteRecordId.value = ''; similarData.value = null
+  if (filterDraft.mode !== 'snapshot' && query) {
+    rankedLoading.value = true
+    const epoch = dataGeneration
+    try {
+      const params = { q: query, mode: filterDraft.mode, limit: 20 }
+      if (filterDraft.source) params.source = filterDraft.source
+      const { data } = await api.get('/items/search', { params })
+      if (epoch === dataGeneration) rankedData.value = rankedSearchResults(data)
+    } catch (error) {
+      if (epoch === dataGeneration && error.message === 'HTTP_401') { disconnect(); connectionMessage.value = t.value.keyError }
+      else if (epoch === dataGeneration && error.name !== 'AbortError') recordsError.value = true
+    } finally {
+      rankedLoading.value = false
+    }
+    return
+  }
+  rankedData.value = null
+  activeFilters.q = query
   activeFilters.source = filterDraft.source
-  deleteRecordId.value = ''
   await fetchRecords(false, false)
 }
 
 async function clearRecordFilters() {
   if (!connected.value || maintenance.value) return
-  filterDraft.q = ''; filterDraft.source = ''
+  filterDraft.q = ''; filterDraft.source = ''; filterDraft.mode = 'snapshot'
   activeFilters.q = ''; activeFilters.source = ''
-  deleteRecordId.value = ''
+  rankedData.value = null; similarData.value = null; deleteRecordId.value = ''
   await fetchRecords(false, false)
 }
 
 function buildItemsParams(append) {
-  const params = { pagination: 'cursor', page_size: 50 }
+  const params = { pagination: 'cursor', page_size: 50, include_attention: true }
   if (append) params.cursor = records.nextCursor
   if (activeFilters.q) params.q = activeFilters.q
   if (activeFilters.source) params.source = activeFilters.source

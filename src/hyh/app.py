@@ -18,6 +18,12 @@ from fastapi.responses import JSONResponse, Response
 
 from . import db, export_io
 from .analysis_json import InvalidStoredAnalysis, load_analysis_json, validate_analysis_value
+from .attention_metrics import (
+    build_attention_summary,
+    enrich_items_with_attention,
+    record_visit_by_url,
+    upsert_page_visit,
+)
 from .data_management import install_data_routes
 from .db import get_conn, init_db
 from .full_analysis_contract import valid_full_analysis_cache
@@ -44,8 +50,16 @@ from .ingestion_parsers import (
     _vector_to_blob,
 )
 from .item_pagination import read_cursor_page
-from .models import IngestAck, IngestItem, IngestRequest, MAX_INGEST_TS
+from .models import (
+    IngestAck,
+    IngestItem,
+    IngestRequest,
+    MAX_INGEST_TS,
+    VisitTelemetryAck,
+    VisitTelemetryRequest,
+)
 from .owned_work import WorkOwner, run_owned_sync
+from .search_engine import close_search_sidecar, find_related_items, fts_prefilter_ids, search_items
 from .security import LocalAccessMiddleware, LocalSecurity, process_ownership
 from .training_export import (
     EXPORT_CSV_COLUMNS,
@@ -699,11 +713,26 @@ def insert_items(items: Iterable[IngestItem], *, connection=None, preserve_text:
             cur = conn.execute(sql, row)
             if cur.rowcount == 1:
                 inserted += 1
+                item_id = int(cur.lastrowid)
                 _upsert_embedding(
-                    conn, int(cur.lastrowid), row.get("title"), row.get("text")
+                    conn, item_id, row.get("title"), row.get("text")
                 )
             else:
                 duplicates += 1
+                existing = conn.execute(
+                    "SELECT id FROM items WHERE url_hash = ? LIMIT 1",
+                    (row["url_hash"],),
+                ).fetchone()
+                item_id = int(existing["id"]) if existing is not None else 0
+            if not preserve_text and item_id > 0:
+                upsert_page_visit(
+                    conn,
+                    item_id=item_id,
+                    visited_at=int(row["ts"]),
+                    active_dwell_ms=0,
+                    source=str(row["source"]),
+                    now_ms=int(row["created_at"]),
+                )
     return inserted, duplicates
 
 
@@ -773,6 +802,7 @@ async def lifespan(_app: FastAPI):
             # Uvicorn may end lifespan immediately after cancelling requests.
             # Retain the OS database lock until their actual workers finish.
             await work_owner.drain()
+            close_search_sidecar(db.DB_PATH)
 
 
 app = FastAPI(
@@ -821,6 +851,17 @@ async def collect(item: IngestItem) -> IngestAck:
 @app.post("/collect/batch", response_model=IngestAck)
 async def collect_batch(payload: IngestRequest) -> IngestAck:
     return await run_owned_sync(_collect_batch_sync, payload=payload)
+
+
+def _collect_visit_sync(payload: VisitTelemetryRequest) -> VisitTelemetryAck:
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return record_visit_by_url(conn, payload, now_ms=_now_ms())
+
+
+@app.post("/collect/visit", response_model=VisitTelemetryAck)
+async def collect_visit(payload: VisitTelemetryRequest) -> VisitTelemetryAck:
+    return await run_owned_sync(_collect_visit_sync, payload=payload)
 
 
 @app.post("/import", response_model=IngestAck)
@@ -880,6 +921,7 @@ def _validate_filter_text(value: Optional[str], label: str) -> Optional[str]:
 
 def _build_items_filter(
     *,
+    conn: Optional[Any] = None,
     q: Optional[str],
     source: Optional[str],
     channel: Optional[str],
@@ -898,6 +940,15 @@ def _build_items_filter(
     active: Dict[str, Any] = {}
 
     if q_clean is not None:
+        if conn is not None:
+            candidate_ids = fts_prefilter_ids(conn, db.DB_PATH, q_clean)
+            if candidate_ids is not None:
+                if not candidate_ids:
+                    clauses.append("1=0")
+                elif len(candidate_ids) <= 2000:
+                    sorted_ids = sorted(candidate_ids)
+                    clauses.append(f"id IN ({','.join('?' for _ in sorted_ids)})")
+                    params.extend(sorted_ids)
         escaped = q_clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         like_pattern = f"%{escaped}%"
         clauses.append("(title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR COALESCE(text, '') LIKE ? ESCAPE '\\')")
@@ -936,19 +987,23 @@ def list_items(
     channel: Optional[str] = Query(None, min_length=1, max_length=32),
     from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    include_attention: bool = Query(False),
 ) -> Dict[str, Any]:
     if cursor is not None and pagination != "cursor":
         raise HTTPException(400, detail="A cursor requires pagination=cursor.")
     if pagination == "cursor" and (page != 1 or limit is not None):
         raise HTTPException(400, detail="Cursor pagination uses page_size and cursor only.")
-    where_sql, where_params, filter_hash = _build_items_filter(
-        q=q, source=source, channel=channel, from_ts=from_ts, to_ts=to_ts,
-    )
+    # Validate filter syntax before entering SQLite.
+    _build_items_filter(q=q, source=source, channel=channel, from_ts=from_ts, to_ts=to_ts)
     if limit is not None:
         page_size = limit
     offset = (page - 1) * page_size
+    attention_by_id: Dict[int, Dict[str, Any]] = {}
     with get_conn() as conn:
         conn.execute("BEGIN")
+        where_sql, where_params, filter_hash = _build_items_filter(
+            conn=conn, q=q, source=source, channel=channel, from_ts=from_ts, to_ts=to_ts,
+        )
         if pagination == "cursor":
             rows, metadata = read_cursor_page(
                 conn, page_size=page_size, cursor=cursor,
@@ -965,13 +1020,108 @@ def list_items(
                 (*where_params, page_size, min(offset, 2**63 - 1)),
             ).fetchall()
             metadata = {"page": page, "page_size": page_size, "total": total}
+        if include_attention and rows:
+            attention_by_id = enrich_items_with_attention(conn, [int(r["id"]) for r in rows])
     items: List[Dict[str, Any]] = []
     for row in rows:
         item: Dict[str, Any] = dict(row)
         for field in ("tags", "meta"):
             item[field] = _read_stored_item_json(item.get(field))
+        if include_attention:
+            item["attention"] = attention_by_id.get(
+                int(item["id"]),
+                {"visit_count": 0, "total_dwell_ms": 0, "max_scroll_pct": None, "last_visited_at": None},
+            )
         items.append(item)
     return {**metadata, "items": items}
+
+
+@app.get("/items/search")
+def ranked_search_items(
+    q: str = Query(..., min_length=1, max_length=200),
+    mode: str = Query("hybrid", pattern="^(fts|semantic|hybrid)$"),
+    limit: int = Query(20, ge=1, le=100),
+    source: Optional[str] = Query(None, pattern="^(plugin|import)$"),
+    channel: Optional[str] = Query(None, min_length=1, max_length=32),
+    from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    include_attention: bool = Query(True),
+) -> Dict[str, Any]:
+    if from_ts is not None and to_ts is not None and from_ts > to_ts:
+        raise HTTPException(400, detail="from_ts cannot be greater than to_ts")
+    q_clean = _validate_filter_text(q, "q")
+    assert q_clean is not None
+    channel_clean = _validate_filter_text(channel, "channel")
+    with get_conn() as conn:
+        conn.execute("BEGIN")
+        payload = search_items(
+            conn,
+            db.DB_PATH,
+            query=q_clean,
+            mode=mode,
+            limit=limit,
+            source=source,
+            channel=channel_clean,
+            from_ts=from_ts,
+            to_ts=to_ts,
+            decode_json_fn=_read_stored_item_json,
+        )
+        if include_attention and payload["items"]:
+            att_map = enrich_items_with_attention(conn, [int(r["id"]) for r in payload["items"]])
+            for item in payload["items"]:
+                item["attention"] = att_map.get(
+                    int(item["id"]),
+                    {"visit_count": 0, "total_dwell_ms": 0, "max_scroll_pct": None, "last_visited_at": None},
+                )
+    return payload
+
+
+@app.get("/items/{item_id}/similar")
+def similar_items(
+    item_id: int,
+    limit: int = Query(5, ge=1, le=20),
+) -> Dict[str, Any]:
+    if not 1 <= item_id <= 2**63 - 1:
+        raise HTTPException(404, detail="Record not found")
+    with get_conn() as conn:
+        conn.execute("BEGIN")
+        exists = conn.execute("SELECT 1 FROM items WHERE id = ? LIMIT 1", (item_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(404, detail="Record not found")
+        related = find_related_items(
+            conn,
+            db.DB_PATH,
+            item_id=item_id,
+            limit=limit,
+            decode_json_fn=_read_stored_item_json,
+        )
+    return {"item_id": item_id, "items": related}
+
+
+@app.get("/dashboard/attention")
+def dashboard_attention(
+    days: int = Query(DEFAULT_VIS_DAYS, ge=1, le=365),
+    from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    tz_offset_minutes: Optional[int] = Query(None, ge=-840, le=840),
+) -> Dict[str, Any]:
+    if from_ts is not None and to_ts is not None and from_ts > to_ts:
+        raise HTTPException(400, detail="from_ts cannot be greater than to_ts")
+    now_ms = _now_ms()
+    resolved_to = to_ts if to_ts is not None else now_ms
+    resolved_from = from_ts if from_ts is not None else max(0, resolved_to - days * 86_400_000)
+    if resolved_from > resolved_to:
+        raise HTTPException(400, detail="from_ts cannot be greater than the resolved to_ts")
+    resolved_tz = 0 if tz_offset_minutes is None else int(tz_offset_minutes)
+    with get_conn() as conn:
+        conn.execute("BEGIN")
+        return build_attention_summary(
+            conn,
+            from_ts=resolved_from,
+            to_ts=resolved_to,
+            days=days,
+            tz_offset_minutes=resolved_tz,
+        )
 
 
 def _global_statistics(*, force: bool, backfill_limit: int, record_run: bool) -> Dict[str, Any]:

@@ -46,7 +46,7 @@ MODEL_SUFFIXES = {
     ".safetensors", ".pt", ".pth", ".onnx", ".ckpt", ".model",
     ".pkl", ".pickle", ".h5", ".hdf5",
 }
-DATABASE_NAME = re.compile(r"\.(?:db|sqlite|sqlite3)(?:-(?:wal|shm|journal)|\.lock)?$")
+DATABASE_NAME = re.compile(r"\.(?:db|sqlite|sqlite3|fts5)(?:-(?:wal|shm|journal)|\.lock)?$")
 ENV_TEMPLATES = {".env.example"}
 LEGACY_ROOT_NPM = {"package.json", "package-lock.json", "npm-shrinkwrap.json"}
 

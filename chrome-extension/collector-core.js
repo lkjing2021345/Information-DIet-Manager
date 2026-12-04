@@ -262,7 +262,43 @@ globalThis.IDMCollector = (() => {
       flight = performFlush(force).finally(() => { flight = null; });
       return flight;
     }
-    return { initialize: () => exclusive(load), settings, updateSettings, enqueue, clear, retryBlocked, status, flush };
+    async function recordVisit(raw) {
+      const state = await exclusive(load);
+      if (!state.settings.enabled) return { ok: false, reason: 'disabled' };
+      if (!state.settings.apiToken) return { ok: false, reason: 'not_paired' };
+      let url, targetUrl;
+      try {
+        url = normalizeUrl(raw?.url);
+        const parsed = new URL(endpoint(state.settings.endpoint));
+        parsed.pathname = '/collect/visit';
+        targetUrl = parsed.href;
+      } catch {
+        return { ok: false, reason: 'invalid_url' };
+      }
+      if (!allowedUrl(url, state.settings)) return { ok: false, reason: 'filtered' };
+      const visitedAt = raw?.visitedAt, activeDwellMs = raw?.activeDwellMs;
+      if (!Number.isSafeInteger(visitedAt) || visitedAt < 0 || visitedAt > 253402300799999) return { ok: false, reason: 'invalid_record' };
+      if (!Number.isSafeInteger(activeDwellMs) || activeDwellMs < 1 || activeDwellMs > 86400000) return { ok: false, reason: 'invalid_record' };
+      const scroll = raw?.maxScrollPct == null ? null : (Number.isSafeInteger(raw.maxScrollPct) ? Math.max(0, Math.min(100, raw.maxScrollPct)) : null);
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.settings.apiToken },
+          body: JSON.stringify({ url, visited_at: visitedAt, active_dwell_ms: activeDwellMs, max_scroll_pct: scroll }),
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ac.signal,
+        });
+        return { ok: res.ok, reason: res.ok ? 'recorded' : `http_${res.status}` };
+      } catch {
+        return { ok: false, reason: 'network_error' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { initialize: () => exclusive(load), settings, updateSettings, enqueue, clear, retryBlocked, status, flush, recordVisit };
   }
   return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, acknowledgement, createCollector };
 })();

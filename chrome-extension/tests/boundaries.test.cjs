@@ -169,3 +169,52 @@ test('Readability extraction clones DOM only once, infers domain channels, and s
   assert.equal(requests.length, requestsAfterAck);
   assert.equal(clones, 1);
 });
+test('content script reports active dwell and scroll depth on visibility hide after acknowledgement', async () => {
+  let now = 200000, nextId = 0;
+  const timers = new Map(), requests = [], docListeners = {}, winListeners = {};
+  const location = { href: 'https://arxiv.org/abs/2604.0001' };
+  const cloned = { querySelectorAll: () => [], querySelector: () => ({ textContent: 'Deep reading technical article text. '.repeat(5) }) };
+  const document = {
+    visibilityState: 'visible', title: 'ArXiv Paper',
+    documentElement: { lang: 'en', scrollHeight: 2000 },
+    querySelector: () => null, cloneNode: () => cloned,
+    addEventListener: (name, fn) => { docListeners[name] = fn; },
+  };
+  const win = {
+    innerHeight: 800, scrollY: 700,
+    addEventListener: (name, fn) => { winListeners[name] = fn; },
+  };
+  const chrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: (msg, cb) => {
+        requests.push(msg);
+        cb(msg.type === 'CAN_COLLECT'
+          ? { ok: true, enabled: true, allowed: true, minTextLength: 40 }
+          : { ok: true, reason: 'queued' });
+      },
+    },
+  };
+  class Clock extends Date { static now() { return now; } }
+  vm.runInNewContext(source('content.js'), {
+    chrome, location, document, navigator: { language: 'en' }, Date: Clock, URL,
+    window: win,
+    MutationObserver: class { observe() {} },
+    setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id), setInterval() {},
+  });
+  now += 301;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  // User scrolls further and reads actively for 35 seconds before hiding tab
+  win.scrollY = 1000;
+  winListeners.scroll();
+  now += 35000;
+  document.visibilityState = 'hidden';
+  docListeners.visibilitychange();
+  await tick();
+  const visitMsg = requests.find(r => r.type === 'RECORD_VISIT');
+  assert.ok(visitMsg);
+  assert.equal(visitMsg.payload.activeDwellMs, 35000);
+  assert.equal(visitMsg.payload.maxScrollPct, 90);
+});

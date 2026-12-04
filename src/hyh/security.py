@@ -29,7 +29,12 @@ BODY_LIMITS = {
     "/import": 10 * 1024 * 1024,
     "/data/restore": 20 * 1024 * 1024,
 }
-COLLECTOR_ROUTES = frozenset({("/collect", "POST"), ("/collect/batch", "POST"), ("/session", "GET")})
+COLLECTOR_ROUTES = frozenset({
+    ("/collect", "POST"),
+    ("/collect/batch", "POST"),
+    ("/collect/visit", "POST"),
+    ("/session", "GET"),
+})
 EXPORT_PATHS = frozenset({"/export/lsj", "/export/lsj/training", "/data/backup"})
 
 

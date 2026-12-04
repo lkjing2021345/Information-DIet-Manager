@@ -671,16 +671,17 @@ async function run() {
   // library summary, run history, and dataset export.
   await until(async () => (await page.getByTestId('service-health').textContent()).includes('服务在线'), 'service health online');
   const csvPath = path.join(temp, 'console-import.csv');
+  const importTs = Date.now() - 2000;
   fs.writeFileSync(csvPath, [
     'url,title,text,ts,source,channel',
-    `https://example.invalid/import-alpha,Quantum Rust Architecture,Deep systems notes,${Date.now() - 2000},import,edu`,
-    `https://example.invalid/import-beta,Cyber Synth Music,Ambient wave mix,${Date.now() - 1000},import,ent`,
+    `https://example.invalid/import-alpha,Quantum Rust Architecture,Deep systems notes and async runtime,${importTs},import,edu`,
+    `https://example.invalid/import-beta,Quantum Rust Benchmarks,Deep systems notes and scheduler latency,${importTs + 1000},import,edu`,
   ].join('\n'), 'utf8');
   await page.getByTestId('import-file').setInputFiles(csvPath);
   await page.getByTestId('import-submit').click();
   await until(async () => await savedTotal.textContent() === '2'
     && (await page.getByTestId('data-result').textContent()).includes('新增 2 条'), 'incremental CSV import');
-  await page.getByTestId('records-query').fill('Quantum Rust');
+  await page.getByTestId('records-query').fill('Quantum Rust Architecture');
   await page.getByTestId('records-source').selectOption('import');
   await page.getByTestId('apply-filter').click();
   await until(async () => await savedTotal.textContent() === '1', 'server-side record filter');
@@ -689,6 +690,21 @@ async function run() {
   assert.equal((await fetch(api + '/analyze/run', { method: 'POST', headers })).status, 200);
   await page.getByTestId('run-summary').click();
   await until(async () => (await page.getByTestId('library-summary').textContent()).includes('2'), 'library summary loaded');
+  assert.equal((await fetch(api + '/collect/visit', {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: 'https://example.invalid/import-alpha', visited_at: importTs, active_dwell_ms: 150000, max_scroll_pct: 88 }),
+  })).status, 200);
+  await page.getByTestId('run-attention').click();
+  await until(async () => (await page.getByTestId('attention-summary').textContent()).includes('2m 30s'), 'attention summary loaded');
+  await page.getByTestId('search-mode').selectOption('hybrid');
+  await page.getByTestId('records-query').fill('Quantum Rust');
+  await page.getByTestId('apply-filter').click();
+  await until(async () => (await page.getByTestId('ranked-search-results').textContent()).includes('Quantum Rust'), 'hybrid ranked search loaded');
+  await page.getByTestId('clear-filter').click();
+  const alphaId = String((await (await fetch(api + '/items', { headers })).json()).items[0].id);
+  await page.getByTestId('delete-record-id').selectOption(alphaId);
+  await page.getByTestId('find-similar').click();
+  await until(async () => (await page.getByTestId('similar-records').textContent()).includes('Quantum Rust'), 'similar records loaded');
   await page.getByTestId('load-history').click();
   await until(async () => (await page.getByTestId('analysis-history').textContent()).includes('#'), 'analysis history loaded');
   await page.getByTestId('export-view').selectOption('analysis');

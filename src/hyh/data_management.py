@@ -12,10 +12,11 @@ from typing import Literal, Optional
 from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import export_io
+from . import db, export_io
 from .db import get_conn, wal_enabled
 from .models import IngestItem, MAX_INGEST_TS
 from .owned_work import run_owned_sync
+from .search_engine import remove_search_index
 from .utils import normalize_url, sanitize_ingest_url, sha256_hex
 
 MAX_BACKUP_RECORDS = 10000
@@ -46,6 +47,7 @@ def clear_derived(conn):
 
 def clear_all(conn):
     clear_derived(conn)
+    conn.execute("DELETE FROM page_visits")
     conn.execute("DELETE FROM embeddings")
     conn.execute("DELETE FROM items")
 
@@ -213,6 +215,7 @@ def _delete_item_sync(item_id: int):
         conn.execute("DELETE FROM embeddings WHERE item_id = ?", (item_id,))
         conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
         clear_derived(conn)
+    remove_search_index(db.DB_PATH)
     _checkpoint_wal_after_delete()
     return {"deleted": 1, "analysis_cleared": True}
 
@@ -222,6 +225,7 @@ def _delete_all_sync():
         conn.execute("BEGIN IMMEDIATE")
         count = conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
         clear_all(conn)
+    remove_search_index(db.DB_PATH)
     _checkpoint_wal_after_delete()
     return {"deleted": count, "analysis_cleared": True}
 
@@ -286,6 +290,7 @@ def install_data_routes(app, insert_items):
                 if mode == "merge" and inserted > 0:
                     clear_derived(conn)
             if mode == "replace":
+                remove_search_index(db.DB_PATH)
                 _checkpoint_wal_after_delete()
                 return {"restored": inserted, "analysis_cleared": True}
             return {

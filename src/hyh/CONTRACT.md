@@ -56,7 +56,7 @@ Backend normalization:
 - Use the single-process loopback launcher `python scripts/run_backend.py`; the app also checks the actual peer IP, `Host`, and `Origin`. An OS file lock rejects another IDM API process using the same database.
 - `GET /health` is the only unauthenticated endpoint and returns only `{"status":"ok"}`. Local peer/Host/Origin checks still apply. It indicates process availability, not that analysis or all storage operations are healthy.
 - All other routes require `Authorization: Bearer <key>`. Keys in cookies or query parameters are not accepted. Invalid/missing keys return `401`; insufficient scope returns `403`.
-- The **collector** key can only `POST /collect`, `POST /collect/batch` and `GET /session`. The **admin** key can use all data and analysis routes. `GET /session` returns `{"role":"admin"}` or `{"role":"collector"}`.
+- The **collector** key can only `POST /collect`, `POST /collect/batch`, `POST /collect/visit` and `GET /session`. The **admin** key can use all data and analysis routes. `GET /session` returns `{"role":"admin"}` or `{"role":"collector"}`.
 - Keys are generated from separate 32-byte random values and loaded at process startup. Default credentials live beside the database as `idm.credentials.json`; logs print the path only. Optional environment keys must both be present, distinct, and 43–128 ASCII URL-safe characters. Empty or partial configuration stops startup.
 - Default exact browser origins: `http://127.0.0.1:5173`, `http://localhost:5173`, `http://127.0.0.1:4173`, `http://localhost:4173`. `IDM_FRONTEND_ORIGINS` can replace these with comma-separated exact loopback origins. Chrome extension origins must match `chrome-extension://[a-p]{32}`; knowing an extension ID does not bypass key authentication.
 - CORS permits GET/POST/DELETE and Authorization/Content-Type/X-IDM-Confirm headers. Credential cookies are disabled. Allowed preflight requests do not require a key; subsequent data requests do.
@@ -82,6 +82,12 @@ Backend normalization:
   - validates all items upfront (`422` if any item fails schema validation), then inserts all items and embeddings atomically inside a single `BEGIN IMMEDIATE` transaction
   - returns `{"inserted": n, "duplicates": m, "failed": 0}` where `n + m == len(items)`
 
+- `POST /collect/visit`
+  - body: `{"url": HttpUrl, "visited_at": int, "active_dwell_ms": int, "max_scroll_pct": int | null}` (`active_dwell_ms` in `0..86400000`, `max_scroll_pct` in `0..100`)
+  - accessible to both **collector** and **admin** keys
+  - resolves normalized sanitized `url` to an existing `items.id` and idempotently upserts `(item_id, visited_at)` in `page_visits` using monotonic `MAX(active_dwell_ms)` and `MAX(max_scroll_pct)`
+  - returns `{"recorded": 1, "matched": true}` when matched, or `{"recorded": 0, "matched": false}` without creating orphan rows when the URL is absent
+
 - `POST /import`
   - body: `multipart/form-data` file (`csv/json/jsonl`)
   - response: `{"inserted": n, "duplicates": m, "failed": k}`
@@ -91,9 +97,16 @@ Backend normalization:
 
 - `GET /items?page=1&page_size=20`
   - legacy offset pagination; each response is internally consistent, but separate pages can shift under concurrent writes
-- `GET /items?pagination=cursor&page_size=50&cursor=...&q=&source=&channel=&from_ts=&to_ts=`
+- `GET /items?pagination=cursor&page_size=50&cursor=...&q=&source=&channel=&from_ts=&to_ts=&include_attention=false`
   - omit `cursor` for the first page; return `page`, `page_size`, `total`, `items`, `pagination: "cursor"`, `snapshot_at`, `has_more` and nullable `next_cursor`
-  - optional filters (`q` escaped substring across `title`/`url`/`text`, `source` in `plugin|import`, `channel`, `from_ts`, `to_ts`) apply consistently to both cursor and legacy offset modes; active filters are cryptographically bound into the cursor and changing filters mid-cursor returns `400`
+  - optional filters (`q` escaped substring across `title`/`url`/`text` pre-filtered via a derived `<db>.fts5` trigram/bigram index, `source` in `plugin|import`, `channel`, `from_ts`, `to_ts`) apply consistently to both cursor and legacy offset modes; active filters are cryptographically bound into the cursor and changing filters mid-cursor returns `400`
+  - when `include_attention=true`, each returned item includes `attention: {visit_count, total_dwell_ms, max_scroll_pct, last_visited_at}` aggregated from `page_visits`
+- `GET /items/search?q=...&mode=hybrid|fts|semantic&limit=20&source=&channel=&from_ts=&to_ts=&include_attention=true`
+  - ranked retrieval combining derived SQLite FTS5 BM25 (`fts`), 128-d local char-gram vector cosine similarity (`semantic`), or Reciprocal Rank Fusion (`hybrid`), returning `search_meta` (`score`, `fts_score`, `semantic_score`, `match_type`) per item
+- `GET /items/{item_id}/similar?limit=5`
+  - returns `{item_id, items}` with the top semantically similar saved pages (`similarity_score`), or `404` if `item_id` does not exist
+- `GET /dashboard/attention?days=7&from_ts=&to_ts=&tz_offset_minutes=`
+  - aggregates `page_visits` joined with `items` over the requested window: `unique_pages`, `total_visits`, `revisit_pages`, `total_dwell_ms`, `measured_visits`, nullable `avg_dwell_ms`, `deep_visits` (`>= 120000 ms`), `skim_visits` (`< 15000 ms`), nullable `deep_visit_ratio`, `rapid_switch_pairs` (`< 20000 ms` gap), nullable `rapid_switch_ratio`, `channel_dwell_ms`, `channel_visits`, `hourly_visits`, and `top_pages`
   - `total` and `snapshot_at` stay fixed for the traversal; later inserts are outside its initial maximum ID and appear after refresh
   - deletion, update or restore invalidates the cursor with `409 items_snapshot_expired`; rollbacks preserve it
   - cursors are signed metadata, not credentials; restart invalidates outstanding cursors and access still requires the admin key

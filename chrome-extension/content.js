@@ -1,6 +1,8 @@
 (() => {
   'use strict';
-  let lastAcknowledged = '', acknowledgedUrl = '', busy = false, pending = false, timer = null, firstScheduled = 0;
+  let lastAcknowledged = '', acknowledgedUrl = '', acknowledgedTs = 0;
+  let visibleSince = 0, accumulatedDwellMs = 0, maxScrollPct = null;
+  let busy = false, pending = false, timer = null, firstScheduled = 0;
   let lastAttempt = 0, retryDelay = 5000, observedUrl = location.href;
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
   const cleanUrl = value => String(value || '').split('#')[0];
@@ -19,6 +21,18 @@
     } catch { /* fallback to web */ }
     return 'web';
   }
+  function currentScrollPct() {
+    const sh = Number(document.documentElement?.scrollHeight || 0);
+    const vh = Number(window.innerHeight || 0);
+    const sy = Number(window.scrollY || 0);
+    if (sh <= 0 || vh <= 0) return null;
+    return Math.min(100, Math.max(0, Math.round(((sy + vh) / sh) * 100)));
+  }
+  function updateScrollDepth() {
+    if (!acknowledgedUrl || cleanUrl(location.href) !== acknowledgedUrl) return;
+    const pct = currentScrollPct();
+    if (pct !== null) maxScrollPct = maxScrollPct === null ? pct : Math.max(maxScrollPct, pct);
+  }
   function message(value) {
     return new Promise(resolve => {
       try {
@@ -27,6 +41,24 @@
         });
       } catch { resolve(null); }
     });
+  }
+  function flushVisitTelemetry(resetSession = false) {
+    if (!acknowledgedUrl || !acknowledgedTs) return;
+    const now = Date.now();
+    if (visibleSince > 0) {
+      accumulatedDwellMs += Math.max(0, now - visibleSince);
+      visibleSince = (!resetSession && document.visibilityState === 'visible') ? now : 0;
+    }
+    const dwell = Math.min(86400000, Math.trunc(accumulatedDwellMs));
+    if (dwell >= 1000) {
+      message({
+        type: 'RECORD_VISIT',
+        payload: { url: acknowledgedUrl, visitedAt: acknowledgedTs, activeDwellMs: dwell, maxScrollPct },
+      });
+    }
+    if (resetSession) {
+      acknowledgedTs = 0; visibleSince = 0; accumulatedDwellMs = 0; maxScrollPct = null;
+    }
   }
   function schedule(delay = 1200) {
     if (document.visibilityState !== 'visible' || cleanUrl(location.href) === acknowledgedUrl) return;
@@ -73,6 +105,10 @@
         if (url === location.href) {
           lastAcknowledged = fp;
           acknowledgedUrl = cleanUrl(url);
+          acknowledgedTs = payload.ts;
+          visibleSince = document.visibilityState === 'visible' ? Date.now() : 0;
+          accumulatedDwellMs = 0;
+          maxScrollPct = currentScrollPct();
         }
         retryDelay = 5000;
       } else retry = !['disabled', 'filtered', 'invalid_record', 'invalid_url'].includes(response?.reason);
@@ -90,14 +126,28 @@
   chrome.runtime.onMessage.addListener(message => {
     if (message?.type === 'COLLECTION_SETTINGS_CHANGED') schedule(0);
   });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') schedule(300); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (acknowledgedUrl && cleanUrl(location.href) === acknowledgedUrl) visibleSince = Date.now();
+      else schedule(300);
+    } else {
+      flushVisitTelemetry(false);
+    }
+  });
+  window.addEventListener('scroll', updateScrollDepth, { passive: true });
+  window.addEventListener('pagehide', () => flushVisitTelemetry(true));
   window.addEventListener('pageshow', () => schedule(300));
-  window.addEventListener('popstate', () => schedule(300));
+  window.addEventListener('popstate', () => {
+    if (acknowledgedUrl && cleanUrl(location.href) !== acknowledgedUrl) flushVisitTelemetry(true);
+    schedule(300);
+  });
   new MutationObserver(() => schedule()).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   // Content scripts run in an isolated world: patching history here does not intercept page-world SPA navigation.
   setInterval(() => {
-    if (document.visibilityState === 'visible' && observedUrl !== location.href) {
-      observedUrl = location.href; schedule(300);
+    if (observedUrl !== location.href) {
+      if (acknowledgedUrl && cleanUrl(location.href) !== acknowledgedUrl) flushVisitTelemetry(true);
+      observedUrl = location.href;
+      if (document.visibilityState === 'visible') schedule(300);
     }
   }, 1000);
   schedule(300);
