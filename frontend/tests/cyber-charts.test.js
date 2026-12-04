@@ -114,3 +114,21 @@ test('return-to-global invokes the provided selection callback without inventing
   assert.deepEqual(selected, ['global'])
   assert.equal(JSON.stringify(state), before)
 })
+
+test('256-d semantic constellation illuminates global graph when ready and clears when non-ready', () => {
+  const constellation = {
+    nodes: [
+      { id: 1, title: 'SQLite WAL', channel: 'edu', x: -0.6, y: 0.4, dwell_ms: 120000 },
+      { id: 2, title: '数据库索引', channel: 'edu', x: -0.5, y: 0.35, dwell_ms: 60000 },
+      { id: 3, title: 'Macro Policy', channel: 'news', x: 0.8, y: -0.5, dwell_ms: 15000 },
+    ],
+    edges: [{ source: 1, target: 2, similarity: 0.82, bridge: true }],
+  }
+  const live = buildCyberChartOptions({ analysis: ready(), category: 'global', settings, labels, constellation })
+  assert.equal(live.graph.series[0].layout, 'none')
+  assert.equal(live.graph.series[0].data.length, 3)
+  assert.equal(live.graph.series[0].links[0].lineStyle.type, 'dashed')
+
+  const cleared = buildCyberChartOptions({ analysis: emptyAnalysis(), category: 'global', settings, labels, constellation })
+  assert.deepEqual(cleared.graph.series, [])
+})

@@ -15,20 +15,30 @@ registerECharts([
   CanvasRenderer,
 ])
 
-// Original chart styling: 4d0bcd9. Values always come from one validated
-// analysis snapshot; these edges describe statistical groupings, not knowledge
-// relationships or the user's health, emotions, or browsing behaviour.
+// Harmonious Spatial Jewel Palette (high contrast in both Obsidian Dark & Daylight Quartz)
 const COLORS = {
-  entertainment: '#ff00ea', learning: '#00ffaa', news: '#ffd700', social: '#ff4d4f',
-  shopping: '#b59aff', tools: '#4da6ff', other: '#94a3b8',
+  entertainment: '#f472b6',
+  learning: '#34d399',
+  news: '#fbbf24',
+  social: '#fb7185',
+  shopping: '#a78bfa',
+  tools: '#38bdf8',
+  other: '#94a3b8',
 }
+
+const CHANNEL_TO_COLOR = {
+  ent: COLORS.entertainment,
+  edu: COLORS.learning,
+  news: COLORS.news,
+  soc: COLORS.social,
+  other: COLORS.other,
+}
+
 const percentage = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null
 const colorFor = (key, settings) => Object.hasOwn(COLORS, key) ? COLORS[key] : settings.themeColor
 const emptySeries = () => ({ dates: [], repeat: [], positive: [], neutral: [], negative: [] })
 
-// The original sentiment curves hide markers. With truthful null gaps, a
-// single measured day has no line segment, so expose only those isolated
-// observations. Keep connected runs visually identical to the original.
+// Expose markers for isolated single-day observations while preserving clean smooth curves for contiguous runs.
 const isolatedPointSize = values => (_value, { dataIndex }) => (
   values[dataIndex] !== null
   && (dataIndex === 0 || values[dataIndex - 1] === null)
@@ -48,8 +58,7 @@ function categoryCounts(analysis) {
 
 function selectedSeries(analysis, category) {
   if (analysis?.status !== 'ready') return emptySeries()
-  // A missing category must stay empty; borrowing global data would falsely
-  // present the global measurements as measurements of that category.
+  // Never substitute global series for a category with missing metrics.
   const supplied = analysis.series?.[category]
   if (!Array.isArray(supplied?.dates)) return emptySeries()
   const result = { dates: [...supplied.dates] }
@@ -66,8 +75,11 @@ export function statisticalStructure({ analysis, category = 'global', settings, 
     const counts = categoryCounts(analysis)
     if (!counts.length) return { nodes, links }
     nodes.push({
-      id: 'sample-root', name: labels.graphRoot, value: counts.reduce((sum, [, count]) => sum + count, 0),
-      symbolSize: 40, itemStyle: { color: settings.themeColor, shadowBlur: 15, shadowColor: settings.themeColor },
+      id: 'sample-root',
+      name: labels.graphRoot,
+      value: counts.reduce((sum, [, count]) => sum + count, 0),
+      symbolSize: 40,
+      itemStyle: { color: settings.themeColor, shadowBlur: 15, shadowColor: settings.themeColor },
     })
     for (const [key, count] of counts) {
       const color = colorFor(key, settings), size = Math.min(Math.max(count * 2, 15), 50)
@@ -84,7 +96,10 @@ export function statisticalStructure({ analysis, category = 'global', settings, 
       if (value === null) return
       const id = `date:${data.dates[index]}`
       nodes.push({
-        id, name: `${data.dates[index]}\n${value}%`, value, symbolSize: Math.max(10, value / 3),
+        id,
+        name: `${data.dates[index]}\n${value}%`,
+        value,
+        symbolSize: Math.max(10, value / 3),
         itemStyle: { color: settings.isLightMode ? '#94a3b8' : 'rgba(255,255,255,0.6)' },
       })
       links.push({ source: 'category-root', target: id, lineStyle: { width: 1.5 } })
@@ -93,9 +108,67 @@ export function statisticalStructure({ analysis, category = 'global', settings, 
   return { nodes, links }
 }
 
-// Pure option builder makes data truthfulness testable without canvas or a
-// browser. The four returned options are complete replacements on each render.
-export function buildCyberChartOptions({ analysis, category = 'global', settings, labels }, onSelect = () => {}) {
+function buildConstellationSeries(constellation, settings, ui) {
+  const nodes = constellation.nodes.map(star => {
+    const color = CHANNEL_TO_COLOR[star.channel] || settings.themeColor
+    const dwellBoost = Math.min(14, Math.log1p(Math.max(0, Number(star.dwell_ms || 0)) / 15000) * 5)
+    return {
+      id: `star:${star.id}`,
+      itemId: star.id,
+      name: star.title || star.domain || `#${star.id}`,
+      value: [Number(star.x || 0) * 100, Number(star.y || 0) * 100, Number(star.dwell_ms || 0)],
+      x: Number(star.x || 0) * 160,
+      y: Number(star.y || 0) * 110,
+      symbolSize: Math.round(11 + dwellBoost),
+      itemStyle: {
+        color,
+        shadowBlur: 14,
+        shadowColor: color,
+        borderColor: settings.isLightMode ? '#ffffff' : 'rgba(255,255,255,0.55)',
+        borderWidth: 1.2,
+      },
+      label: {
+        show: constellation.nodes.length <= 18,
+        position: 'right',
+        formatter: params => {
+          const raw = String(params.data?.name || '')
+          return raw.length > 14 ? raw.slice(0, 14) + '…' : raw
+        },
+        color: ui.text,
+        fontSize: 11,
+        fontFamily: ui.fontFamily,
+      },
+    }
+  })
+
+  const links = (constellation.edges || []).map(edge => ({
+    source: `star:${edge.source}`,
+    target: `star:${edge.target}`,
+    value: edge.similarity,
+    lineStyle: {
+      width: edge.bridge ? 2.1 : 1.15,
+      type: edge.bridge ? 'dashed' : 'solid',
+      color: edge.bridge ? settings.themeColor : (settings.isLightMode ? 'rgba(15,23,42,0.16)' : 'rgba(148,163,184,0.26)'),
+      curveness: 0.22,
+    },
+  }))
+
+  return {
+    type: 'graph',
+    layout: 'none',
+    roam: true,
+    draggable: false,
+    data: nodes,
+    links,
+    emphasis: {
+      focus: 'adjacency',
+      scale: true,
+      lineStyle: { width: 2.8, opacity: 0.95 },
+    },
+  }
+}
+
+export function buildCyberChartOptions({ analysis, category = 'global', settings, labels, constellation = null }, onSelect = () => {}) {
   const ui = {
     text: settings.isLightMode ? '#334155' : '#cbd5e1',
     line: settings.isLightMode ? '#cbd5e1' : '#334155',
@@ -104,44 +177,103 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
   }
   const textStyle = { fontFamily: ui.fontFamily }
   const tooltip = trigger => ({
-    trigger, renderMode: 'richText', backgroundColor: ui.tooltip,
-    textStyle: { color: ui.text, fontFamily: ui.fontFamily }, borderWidth: 0,
+    trigger,
+    renderMode: 'richText',
+    backgroundColor: ui.tooltip,
+    textStyle: { color: ui.text, fontFamily: ui.fontFamily },
+    borderWidth: 0,
   })
   const emptyGraphic = text => ({
-    type: 'text', left: 'center', top: 'center',
-    style: { text, fill: ui.text, fontFamily: ui.fontFamily, fontSize: 16, fontWeight: 'bold', opacity: 0.6 },
+    type: 'text',
+    left: 'center',
+    top: 'center',
+    style: { text, fill: ui.text, fontFamily: ui.fontFamily, fontSize: 15, fontWeight: '600', opacity: 0.58 },
   })
+
   const noMetric = analysis?.status === 'ready' ? labels.missingMetric : labels.noData
-  const pieData = categoryCounts(analysis).map(([id, value]) => ({ id, name: labels.categoryName(id), value, itemStyle: { color: colorFor(id, settings) } }))
+  const pieData = categoryCounts(analysis).map(([id, value]) => ({
+    id,
+    name: labels.categoryName(id),
+    value,
+    itemStyle: { color: colorFor(id, settings) },
+  }))
   const pieGraphics = pieData.length ? [] : [emptyGraphic(labels.noData)]
   if (category !== 'global' && pieData.length) {
     pieGraphics.push({
-      type: 'group', left: 'center', top: '40%', cursor: 'pointer', onclick: () => onSelect('global'),
+      type: 'group',
+      left: 'center',
+      top: '40%',
+      cursor: 'pointer',
+      onclick: () => onSelect('global'),
       children: [
-        { type: 'rect', left: 'center', top: 'center', shape: { r: 16, width: 90, height: 32 }, style: { fill: settings.isLightMode ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.08)', stroke: settings.themeColor, lineWidth: 1 } },
-        { type: 'text', left: 'center', top: 'center', style: { text: labels.returnGlobal, fill: settings.themeColor, fontFamily: ui.fontFamily, fontSize: 13, fontWeight: 'bold' } },
+        {
+          type: 'rect',
+          left: 'center',
+          top: 'center',
+          shape: { r: 16, width: 96, height: 32 },
+          style: {
+            fill: settings.isLightMode ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.08)',
+            stroke: settings.themeColor,
+            lineWidth: 1,
+          },
+        },
+        {
+          type: 'text',
+          left: 'center',
+          top: 'center',
+          style: { text: labels.returnGlobal, fill: settings.themeColor, fontFamily: ui.fontFamily, fontSize: 12.5, fontWeight: 'bold' },
+        },
       ],
     })
   }
   const pie = {
-    textStyle, tooltip: tooltip('item'),
+    textStyle,
+    tooltip: tooltip('item'),
     legend: { show: Boolean(pieData.length), bottom: '0%', textStyle: { color: ui.text, fontFamily: ui.fontFamily } },
     graphic: pieGraphics,
     series: pieData.length ? [{
-      type: 'pie', radius: ['45%', '75%'], center: ['50%', '45%'],
+      type: 'pie',
+      radius: ['45%', '75%'],
+      center: ['50%', '45%'],
       itemStyle: { borderRadius: 8, borderColor: settings.isLightMode ? '#fff' : '#0f172a', borderWidth: 3 },
-      label: { show: false }, emphasis: { scaleSize: 10, itemStyle: { shadowBlur: 20, shadowColor: 'rgba(0,0,0,0.5)' } }, data: pieData,
+      label: { show: false },
+      emphasis: { scaleSize: 10, itemStyle: { shadowBlur: 20, shadowColor: 'rgba(0,0,0,0.5)' } },
+      data: pieData,
     }] : [],
   }
-  const structure = statisticalStructure({ analysis, category, settings, labels })
-  const graph = {
-    textStyle, tooltip: tooltip('item'), graphic: structure.nodes.length ? [] : [emptyGraphic(noMetric)],
-    series: structure.nodes.length ? [{
-      type: 'graph', layout: 'force', data: structure.nodes, links: structure.links, roam: true, draggable: true,
-      label: { fontFamily: ui.fontFamily }, force: { repulsion: 200, edgeLength: 60 },
-      lineStyle: { color: settings.isLightMode ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.2)', curveness: 0.3 },
-    }] : [],
+
+  let graph
+  const useLiveConstellation = analysis?.status === 'ready'
+    && category === 'global'
+    && Array.isArray(constellation?.nodes)
+    && constellation.nodes.length >= 3
+  if (useLiveConstellation) {
+    graph = {
+      textStyle,
+      tooltip: tooltip('item'),
+      graphic: [],
+      series: [buildConstellationSeries(constellation, settings, ui)],
+    }
+  } else {
+    const structure = statisticalStructure({ analysis, category, settings, labels })
+    graph = {
+      textStyle,
+      tooltip: tooltip('item'),
+      graphic: structure.nodes.length ? [] : [emptyGraphic(noMetric)],
+      series: structure.nodes.length ? [{
+        type: 'graph',
+        layout: 'force',
+        data: structure.nodes,
+        links: structure.links,
+        roam: true,
+        draggable: true,
+        label: { fontFamily: ui.fontFamily, color: ui.text },
+        force: { repulsion: 200, edgeLength: 60 },
+        lineStyle: { color: settings.isLightMode ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.2)', curveness: 0.3 },
+      }] : [],
+    }
   }
+
   const data = selectedSeries(analysis, category)
   const axes = valid => ({
     xAxis: { show: valid, type: 'category', data: data.dates, axisLine: { lineStyle: { color: ui.line } }, axisLabel: { color: ui.text, fontFamily: ui.fontFamily } },
@@ -149,11 +281,20 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
   })
   const hasRepeat = data.repeat.some(value => value !== null)
   const repetition = {
-    textStyle, tooltip: tooltip('axis'), grid: { left: '8%', right: '5%', bottom: '15%', top: '15%' }, ...axes(hasRepeat),
+    textStyle,
+    tooltip: tooltip('axis'),
+    grid: { left: '8%', right: '5%', bottom: '15%', top: '15%' },
+    ...axes(hasRepeat),
     graphic: hasRepeat ? [] : [emptyGraphic(noMetric)],
     series: hasRepeat ? [{
-      data: data.repeat, type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false,
-      showSymbol: true, showAllSymbol: true, symbolSize: 6,
+      data: data.repeat,
+      type: 'line',
+      smooth: true,
+      smoothMonotone: 'x',
+      connectNulls: false,
+      showSymbol: true,
+      showAllSymbol: true,
+      symbolSize: 6,
       lineStyle: { color: settings.themeColor, width: 4, shadowColor: settings.themeColor, shadowBlur: 15 },
       itemStyle: { color: settings.themeColor, borderWidth: 2, borderColor: '#fff' },
       areaStyle: { color: new graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: `${settings.themeColor}90` }, { offset: 1, color: 'transparent' }]) },
@@ -161,20 +302,22 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
   }
   const hasSentiment = ['positive', 'neutral', 'negative'].some(metric => data[metric].some(value => value !== null))
   const sentiment = {
-    textStyle, tooltip: tooltip('axis'),
+    textStyle,
+    tooltip: tooltip('axis'),
     legend: { show: hasSentiment, top: '0%', textStyle: { color: ui.text, fontFamily: ui.fontFamily }, icon: 'circle' },
-    grid: { left: '8%', right: '5%', bottom: '20%', top: '20%' }, ...axes(hasSentiment),
+    grid: { left: '8%', right: '5%', bottom: '20%', top: '20%' },
+    ...axes(hasSentiment),
     graphic: hasSentiment ? [] : [emptyGraphic(noMetric)],
     series: hasSentiment ? [
-      { name: labels.sent[0], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.positive, itemStyle: { color: '#00ffaa' }, lineStyle: { width: 3 }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.positive) },
+      { name: labels.sent[0], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.positive, itemStyle: { color: '#34d399' }, lineStyle: { width: 3 }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.positive) },
       { name: labels.sent[1], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.neutral, itemStyle: { color: ui.text }, lineStyle: { width: 2, type: 'dotted' }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.neutral) },
-      { name: labels.sent[2], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.negative, itemStyle: { color: '#ff4d4f' }, lineStyle: { width: 3 }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.negative) },
+      { name: labels.sent[2], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.negative, itemStyle: { color: '#fb7185' }, lineStyle: { width: 3 }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.negative) },
     ] : [],
   }
   return { pie, graph, repetition, sentiment }
 }
 
-export function createCyberCharts(elements, onSelect = () => {}) {
+export function createCyberCharts(elements, onSelect = () => {}, onStarClick = null) {
   const names = ['pie', 'graph', 'repetition', 'sentiment']
   for (const name of names) {
     if (!elements[name]) throw new Error(`Missing ${name} chart container`)
@@ -192,6 +335,11 @@ export function createCyberCharts(elements, onSelect = () => {}) {
   }
   charts.pie.on('click', event => {
     if (event.componentType === 'series' && event.data?.id) select(event.data.id)
+  })
+  charts.graph.on('click', event => {
+    if (!disposed && event.dataType === 'node' && event.data?.itemId && typeof onStarClick === 'function') {
+      onStarClick(event.data.itemId)
+    }
   })
   return {
     render(state) {

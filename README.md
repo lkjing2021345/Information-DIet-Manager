@@ -10,13 +10,14 @@
 - [系统架构](docs/ARCHITECTURE.md)：说明 Chrome 扩展、本地 FastAPI 服务、SQLite、前端和实验分析链路如何协作。
 - [路线图](docs/ROADMAP.md)：按 0–3、3–6、6–12 个月拆分目标、验收门槛和未承诺事项。
 
-当前更准确的产品表述是：**本地优先（Local-First）的 Windows 桌面常驻 + Chrome 扩展信息饮食与注意力管理软件**。记录采集、活跃阅读停留遥测（`page_visits`）、SQLite FTS5 全文与 256 维双语混合检索、事务备份/增量恢复和删除属于稳定基础；分类、情感、相邻相似度及综合指标属于实验性分析（支持零重依赖开箱运行与 `ONNX Runtime` INT8 量化模型挂载），必须与经临床或大规模人群验证的诊断结论严格区分。后续质量迭代默认保留现有 `4d0bcd9` 科技风界面、动效、四图布局、主题控制和右侧抽屉，只调整必要的数据接线、错误语义和验证说明。
+当前产品定位为：**本地优先（Local-First）的 Windows 桌面常驻 + Chrome 扩展认知代谢与信息饮食管理软件**。记录采集、活跃阅读停留遥测（`page_visits`）、SQLite FTS5 全文与 256 维双语混合检索、事务备份/增量恢复和删除属于稳定基础；文本分类、情绪倾向、相邻相似度、256 维视野熵与语义星云投影属于明确标识的实验性分析（支持零重依赖开箱运行与 `ONNX Runtime` INT8 量化模型挂载），与临床或医学诊断结论严格区分。
 
-当前版本支持 **Windows 系统托盘桌面端无感自动解锁（`Start-IDM-Desktop.bat` / `scripts/run_desktop.py`）** 与 **浏览器扩展 PKCE 一键握手配对**，同时也兼容传统的手动密钥粘贴方式，详见下方启动说明。
+当前版本内置 **Apple visionOS 风格 Spatial Liquid Glass（空间液态玻璃）工作台**、**Windows 64 位高分屏系统托盘桌面宿主（`Start-IDM-Desktop.bat` / `scripts/run_desktop.py`）**、**浏览器扩展 PKCE S256 一键握手配对** 以及 **网页端 Shadow DOM 灵动岛温和呼吸胶囊**，同时也兼容手动密钥连接。
 
 ## 当前界面与数据口径
 
-- **保留原外观**：恢复 `4d0bcd9` 的科技风首页、动效、四图布局与右侧抽屉。中英文、主题、高亮色、字体继续位于右上角齿轮；密钥连接、备份、恢复、删除也收进此设置面板，见 [本轮恢复说明](docs/ui-restoration-2026-09-26.md)。
+- **Spatial Liquid Glass 空间玻璃工作台**：采用三层折射高光毛玻璃、60fps 数据驱动生物节律微粒光场、非对称 Bento 布局、`Ctrl+K` / `⌘K` 全局光学检索面板、四栏偏好设置模态窗与右侧阅读足迹抽屉。
+- **认知代谢三环与语义星云**：实时呈现深层精读信号环、抗碎片定力环（基于真实测量停留时长，未测量时诚实显示待采集）与 256 维跨界视野熵环，配以 24 小时昼夜阅读节律光谱、256 维 PCA 真实语义星云图、历史遗珠唤醒胶囊与 60 秒正念呼吸校准舱。
 - **已保存记录与注意力时序**：从 `/items` 读取带时间的记录快照（支持派生 `.fts5` 索引毫秒级精确子串筛选、BM25 词法排序、256 维双语概念向量检索与 RRF 混合检索），每页 50 条，可加载更多。`items` 主表按规范化 URL 去重，同时独立时序表 `page_visits` 记录每次访问、前台可见阅读停留时长（`active_dwell_ms`）与最大滚动完读率（`max_scroll_pct`）。
 - **近 7 天实验分析**：只有点击按钮才请求 `/dashboard/visualization?days=7&force=true`，重新计算而不是复用旧缓存。分析范围是最近 7×24 小时，日趋势按 UTC；时间窗口可能跨 8 个日历日期。
 - **明确状态**：没有数据、样本不足、分析不可用、分析失败分别显示。缺失指标不补零，不生成固定评分、处方或虚构逐条情感标签。
@@ -175,7 +176,7 @@ npm run test:e2e
 
 测试使用临时数据库和合成密钥。模型输出相关契约测试使用合成结果，与真实推理验收分开记录。扩展与前端验收共用 `chrome-extension` 中锁定的 Playwright 和下载的 Chrome for Testing，不会操作日常 Chrome 配置；它们会在系统临时目录保留合成资料，截图和结果分别写入被 Git 忽略的 `output/playwright/round2/` 和 `output/playwright/display-correctness/`。前端浏览器测试会启动临时后端、构建并服务真实生产页面。
 
-Windows CI 会执行上述 Python、扩展与前端单元/浏览器测试及构建，并通过官方服务审计前端、扩展和最小 Python 环境的完整依赖树；查询或解析失败也会阻断。最新结果与后续优先级见 [质量状态](docs/quality-status-2026-11-26.md)；依赖范围见 [依赖审计记录](docs/archive/2026-10-03/dependency-security-2026-10-03.md)。历史基线见 [第三轮](docs/round-3-improvements.md)、[第二轮](docs/round-2-improvements.md) 和 [第一轮](docs/round-1-improvements.md)。
+Windows CI 会执行上述 Python、扩展与前端单元/浏览器测试及构建，并通过官方服务审计前端、扩展和最小 Python 环境的完整依赖树；查询或解析失败也会阻断。最新验证说明见 [质量状态](docs/quality-status-2026-11-26.md)；依赖范围见 [依赖审计记录](docs/archive/2026-10-03/dependency-security-2026-10-03.md)。
 
 全部检查通过后，CI 会核对提交与工作区，生成两次离线依赖清单并比较文件哈希，将清单作为该次运行的 `dependency-inventory-<完整提交SHA>` 附件保留 30 天。清单分别列出运行、测试、维护及安装工具的锁定组件，保留输入文件和扩展 Readability 源码的哈希；它不代表正式 SBOM、实际构建产物清单或模型环境验收。范围及本地命令见 [依赖清单说明](docs/archive/2026-10-03/dependency-inventory-2026-10-03.md)。
 

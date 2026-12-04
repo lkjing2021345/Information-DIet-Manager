@@ -56,7 +56,7 @@ async function run() {
   assert.equal((await fetch(api + '/items')).status, 401);
   const options = { channel: 'chromium', headless: true, args: [
     `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
-    '--host-resolver-rules=MAP fixture.test 127.0.0.1', '--no-proxy-server',
+    '--host-resolver-rules=MAP fixture.test 127.0.0.1,MAP video.bilibili.com 127.0.0.1', '--no-proxy-server',
   ] };
   context = await chromium.launchPersistentContext(profile, options);
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
@@ -152,6 +152,30 @@ async function run() {
   })).status, 200);
   await until(async () => (await status()).paired && (await popup.locator('#apiToken').inputValue()) === collectorKey, '1-click PKCE pairing auto-receives collector key');
   pass('extension popup 1-click PKCE handshake pairs collector key without manual copy-paste');
+
+  // Verify Shadow-DOM Dynamic Island Ambient Focus Capsule on Diet Mode drift
+  assert.equal((await fetch(api + '/diet/mode', {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'deep_work' }),
+  })).status, 200);
+  await popup.bringToFront();
+  await popup.locator('#toggleBtn').click();
+  await until(async () => (await status()).enabled, 're-enabled after PKCE pairing');
+  await page.bringToFront();
+  await page.goto(`http://video.bilibili.com:${pagePort}/distraction`);
+  await page.locator('#idm-ambient-focus-host').waitFor({ state: 'attached', timeout: 10000 });
+  const capsuleText = await page.evaluate(() => {
+    const host = document.querySelector('#idm-ambient-focus-host');
+    return host?.shadowRoot?.querySelector('.msg')?.textContent || '';
+  });
+  assert.ok(capsuleText.includes('深度攻坚模式'), 'Dynamic Island capsule displays synced Deep Work mode nudge');
+  await page.evaluate(() => {
+    document.querySelector('#idm-ambient-focus-host')?.shadowRoot?.querySelector('#idm-nudge-snooze')?.click();
+  });
+  await until(async () => await page.locator('#idm-ambient-focus-host').count() === 0, 'Dynamic Island capsule snoozes and detaches cleanly');
+  pass('Shadow-DOM Dynamic Island ambient focus capsule renders on Deep Work drift and snoozes cleanly');
+
   await popup.screenshot({ path: path.join(artifacts, 'popup.png'), fullPage: true });
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(artifacts, 'verification.json'), JSON.stringify({ browser: context.browser()?.version(), checks, temporaryData: true }, null, 2));

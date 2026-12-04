@@ -51,6 +51,7 @@ async function refresh() {
 }
 function populate(settings) {
   for (const key of ['endpoint', 'apiToken', 'flushIntervalMinutes', 'minTextLength']) $(key).value = settings[key];
+  if ($('ambientNudge')) $('ambientNudge').checked = settings.ambientNudge !== false;
   $('blockedDomains').value = settings.blockedDomains.join('\n');
 }
 async function action(task, group = 'settings') {
@@ -78,6 +79,7 @@ $('saveBtn').addEventListener('click', () => action(async () => {
     apiToken: $('apiToken').value.trim(),
     flushIntervalMinutes: Number($('flushIntervalMinutes').value),
     minTextLength: Number($('minTextLength').value),
+    ambientNudge: $('ambientNudge') ? Boolean($('ambientNudge').checked) : true,
     blockedDomains: $('blockedDomains').value.split(/\r?\n/).map(value => value.trim()).filter(Boolean),
   }));
   $('result').textContent = '配置已保存。';

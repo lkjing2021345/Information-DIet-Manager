@@ -32,11 +32,13 @@ BODY_LIMITS = {
     "/pair/request": 2 * 1024,
     "/pair/claim": 2 * 1024,
     "/desktop/exchange": 1024,
+    "/diet/mode": 1024,
 }
 COLLECTOR_ROUTES = frozenset({
     ("/collect", "POST"),
     ("/collect/batch", "POST"),
     ("/collect/visit", "POST"),
+    ("/diet/pulse", "GET"),
     ("/session", "GET"),
 })
 EXPORT_PATHS = frozenset({"/export/lsj", "/export/lsj/training", "/data/backup"})
