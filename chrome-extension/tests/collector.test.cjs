@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createCollector, STATE_KEY, normalizeItem, normalizeUrl, validateSettings, allowedUrl } = require('../collector-core.js');
+const { createCollector, STATE_KEY, normalizeItem, normalizeUrl, validateSettings, allowedUrl, isNoiseUrl } = require('../collector-core.js');
 
 function memory(initial = {}) {
   let data = structuredClone(initial);
@@ -316,4 +316,50 @@ test('evaluateNudge detects rapid shallow switching and diet mode drift, and sno
   assert.equal(drift.show, true);
   assert.equal(drift.kind, 'diet_drift');
   assert.equal(drift.mode, 'deep_work');
+
+  // Local pocket diet mode overrides server pulse without requiring admin endpoint access
+  pulseMode = 'balanced';
+  pulseRestricted = [];
+  f.advance(30000);
+  await f.collector.updateSettings({ localDietMode: 'detox' });
+  assert.equal((await f.collector.status()).activeDietMode, 'detox');
+  const localDrift = await f.collector.evaluateNudge({ channel: 'news' });
+  assert.equal(localDrift.show, true);
+  assert.equal(localDrift.kind, 'diet_drift');
+  assert.equal(localDrift.mode, 'detox');
+});
+
+test('smartFilter skips search result pages, auth/checkout utility paths, and bare portal feeds while preserving real content URLs', () => {
+  const smartOn = validateSettings({ smartFilter: true, blockedDomains: [] });
+  const smartOff = validateSettings({ smartFilter: false, blockedDomains: [] });
+  const noisyUrls = [
+    'https://www.google.com/search?q=sqlite+wal',
+    'https://www.baidu.com/s?wd=%E5%BD%B1%E8%AF%84',
+    'https://cn.bing.com/search?q=rust',
+    'https://search.bilibili.com/all?keyword=dune',
+    'https://example.test/search?q=noise',
+    'https://example.test/login?next=/dashboard',
+    'https://shop.example.test/checkout/confirm',
+    'https://www.bilibili.com/?spm_id_from=333.1007',
+    'https://www.zhihu.com/hot',
+    'https://x.com/home',
+    'https://www.xiaohongshu.com/explore',
+  ];
+  for (const url of noisyUrls) {
+    assert.equal(isNoiseUrl(url), true, `expected noise URL: ${url}`);
+    assert.equal(allowedUrl(url, smartOn), false, `expected smartFilter to skip: ${url}`);
+    assert.equal(allowedUrl(url, smartOff), true, `expected smartFilter=false to allow: ${url}`);
+  }
+  const contentUrls = [
+    'https://www.bilibili.com/video/BV1xx411c7mD',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://www.xiaohongshu.com/explore/66a1b2c3d4e5f6',
+    'https://zhuanlan.zhihu.com/p/689012345',
+    'https://developers.google.com/web/fundamentals/performance',
+    'https://github.com/org/repo',
+  ];
+  for (const url of contentUrls) {
+    assert.equal(isNoiseUrl(url), false, `expected genuine content URL: ${url}`);
+    assert.equal(allowedUrl(url, smartOn), true, `expected smartFilter to preserve: ${url}`);
+  }
 });

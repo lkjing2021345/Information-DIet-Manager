@@ -15,6 +15,119 @@
     ['soc', ['zhihu.com', 'weibo.com', 'x.com', 'twitter.com', 'reddit.com', 'xiaohongshu.com', 'tieba.baidu.com', 'douban.com', 'v2ex.com', 'discord.com']],
     ['news', ['bbc.com', 'reuters.com', 'nytimes.com', 'theguardian.com', 'thepaper.cn', '36kr.com', 'huxiu.com', '163.com', 'sina.com.cn', 'qq.com', 'sohu.com', 'ifeng.com', 'news.ycombinator.com']],
   ];
+  const GENERIC_TAG_STOPWORDS = new Set([
+    '首页', '官网', '官方网站', '官方', '网站', '网页', '新闻', '资讯', '视频', '高清', '弹幕', '在线',
+    '在线观看', '免费', '原创', '转载', '合集', '中字', '熟肉', '正文', '全文', '专栏', '文章', '博客',
+    '社区', '论坛', '分享', '推荐', '热门', '最新', '搜索', '登录', '注册', '知乎', '哔哩哔哩', 'bilibili',
+    'b站', '微博', '小红书', '抖音', '百度', '腾讯', '腾讯网', '网易', '新浪', '搜狐', '凤凰网', '今日头条',
+    '豆瓣', '虎嗅', '36氪', '掘金', 'csdn', 'v2ex', 'github', 'youtube', 'google', 'reddit', 'twitter',
+    'home', 'index', 'news', 'video', 'blog', 'article', 'post', 'official', '4k', '1080p', 'hd',
+  ]);
+  const TOPIC_LEXICON = [
+    ['SQLite', /\bsqlite\b/i], ['Python', /\bpython\b/i], ['Rust', /\brust\b/i],
+    ['TypeScript', /\btypescript\b/i], ['JavaScript', /\bjavascript\b/i],
+    ['Vue', /\bvue(?:\.?js|3)?\b/i], ['React', /\breact\b/i], ['Linux', /\blinux\b/i],
+    ['Docker', /\bdocker\b/i], ['Kubernetes', /\bkubernetes\b|\bk8s\b/i],
+    ['大模型', /大模型|\bllm\b|gpt-?\d|claude|gemini|deepseek/i],
+    ['人工智能', /人工智能|\bai\b|机器学习|深度学习/i],
+    ['数据库', /数据库|postgres|mysql|redis/i],
+    ['系统架构', /架构|分布式|高并发|微服务/i],
+    ['前端工程', /前端|\bcss\b|webgl|vite|浏览器/i],
+    ['信息安全', /安全漏洞|加密|零信任|隐私保护|\bcve-\d+/i],
+    ['开源项目', /开源|open[\s-]?source/i],
+    ['算法', /算法|数据结构/i],
+    ['天体物理', /天文|宇宙|黑洞|星系|望远镜|\bnasa\b/i],
+    ['生命科学', /基因|蛋白质|细胞|神经科学|生物学/i],
+    ['物理学', /量子|相对论|超导|粒子物理/i],
+    ['医学健康', /临床|医学|睡眠|营养学|免疫|心血管/i],
+    ['影评', /影评|电影解析|院线|导演|奥斯卡|戛纳/i],
+    ['书评与阅读', /书评|读书笔记|长篇小说|文学|书单/i],
+    ['科幻', /科幻|赛博朋克/i],
+    ['纪录片', /纪录片/i],
+    ['音乐', /音乐|专辑|交响乐|爵士|摇滚|黑胶|乐评/i],
+    ['历史人文', /历史|考古|古籍|文明史|人类学/i],
+    ['哲学思考', /哲学|存在主义|伦理学/i],
+    ['视觉艺术', /绘画|展览|美术馆|建筑设计|摄影/i],
+    ['游戏文化', /独立游戏|游戏设计|\bsteam\b|任天堂|塞尔达/i],
+    ['动画与ACG', /动画|番剧|漫画|宫崎骏/i],
+    ['产品设计', /产品设计|交互设计|\bui\b|\bux\b|设计系统/i],
+    ['心理学', /心理学|认知科学|情绪管理/i],
+    ['宏观经济', /宏观经济|美联储|通胀|利率|汇率|\bgdp\b/i],
+    ['商业观察', /商业模式|财报|创业|供应链|半导体/i],
+    ['美食与烹饪', /食谱|烹饪|咖啡|手冲|烘焙|探店|美食/i],
+    ['旅行漫游', /旅行|徒步|露营|游记|国家公园/i],
+    ['数码评测', /评测|开箱|相机|镜头|机械键盘|耳机/i],
+    ['运动健身', /跑步|马拉松|力量训练|骑行|网球/i],
+  ];
+  function collectRawDomSignals(cloned) {
+    const explicit = [], keywords = [];
+    let author = '';
+    try {
+      if (typeof cloned?.querySelectorAll !== 'function') return { explicit, keywords, author };
+      const nodes = cloned.querySelectorAll(
+        'meta[property="article:tag"],meta[property="book:tag"],meta[property="video:tag"],meta[name="news_keywords"],meta[name="keywords"],meta[name="author"],a.topic-tag,[data-testid="topic-tag"],.Tag-content'
+      );
+      for (const node of nodes || []) {
+        const tagName = String(node.tagName || '').toLowerCase();
+        if (tagName === 'meta') {
+          const prop = String(node.getAttribute?.('property') || node.getAttribute?.('name') || '').toLowerCase();
+          const val = clean(node.getAttribute?.('content') || node.content);
+          if (!val) continue;
+          if (prop === 'author') { if (!author) author = val; }
+          else if (prop === 'keywords') keywords.push(...val.split(/[,，;；|、]/));
+          else explicit.push(...val.split(/[,，;；|、]/));
+        } else {
+          const label = clean(node.textContent);
+          if (label) explicit.push(label);
+        }
+      }
+    } catch { /* safe fallback on minimal DOM environments */ }
+    return { explicit, keywords, author };
+  }
+  function distillPageTags(title, rawUrl, signals) {
+    const out = [], seen = new Set();
+    const titleNorm = clean(title).toLowerCase();
+    const pushTag = raw => {
+      if (out.length >= 4) return;
+      const val = clean(String(raw || '').replace(/^#+/, '').replace(/^[\[【《(（]+|[\]】》)）]+$/g, ''));
+      if (!val || val.length < 2) return;
+      const isAscii = /^[\x20-\x7e]+$/.test(val);
+      if ((isAscii && val.length > 22) || (!isAscii && val.length > 14)) return;
+      if (/^\d+$/.test(val) || /https?:\/\/|\.(com|cn|org|net|io)\b/i.test(val)) return;
+      const key = val.toLowerCase();
+      if (key === titleNorm || GENERIC_TAG_STOPWORDS.has(key) || seen.has(key)) return;
+      seen.add(key);
+      out.push(val);
+    };
+    for (const item of signals?.explicit || []) pushTag(item);
+    for (const match of String(title || '').matchAll(/《([^《》]{2,14})》|【([^【】]{2,10})】/g)) {
+      pushTag(match[1] || match[2]);
+    }
+    for (const item of signals?.keywords || []) {
+      if (out.length >= 3) break;
+      pushTag(item);
+    }
+    try {
+      const parsed = new URL(rawUrl);
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+      if (host === 'arxiv.org' || host.endsWith('.arxiv.org')) pushTag('arXiv论文');
+      if (host === 'reddit.com' || host.endsWith('.reddit.com')) {
+        const sub = parsed.pathname.match(/^\/r\/([A-Za-z0-9_]{2,20})(\/|$)/);
+        if (sub) pushTag('r/' + sub[1]);
+      }
+      if (host === 'github.com') {
+        const segs = parsed.pathname.split('/').filter(Boolean);
+        if (segs.length >= 2 && !['orgs', 'topics', 'trending', 'settings', 'marketplace', 'notifications'].includes(segs[0].toLowerCase())) {
+          pushTag('开源项目');
+        }
+      }
+    } catch { /* ignore invalid URL */ }
+    for (const [label, pattern] of TOPIC_LEXICON) {
+      if (out.length >= 4) break;
+      if (pattern.test(title)) pushTag(label);
+    }
+    return out;
+  }
   function inferChannel(rawUrl) {
     try {
       const host = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, '');
@@ -50,10 +163,15 @@
     host.id = 'idm-ambient-focus-host';
     host.setAttribute('data-idm-capsule', nudge.kind || 'nudge');
     const shadow = host.attachShadow({ mode: 'open' });
-    const modeNames = { deep_work: '深度攻坚模式', detox: '睡前降噪模式', exploration: '漫游探索模式', balanced: '均衡代谢模式' };
+    const modeNames = {
+      deep_work: '原切深读食谱',
+      detox: '低钠清淡食谱',
+      exploration: '风味漫游食谱',
+      balanced: '均衡膳食食谱',
+    };
     const copyText = nudge.kind === 'diet_drift'
-      ? `专注护盾 · 当前处于${modeNames[nudge.mode] || '专注模式'}，留意高频娱乐/社交分心`
-      : `温和呼吸提醒 · 近 10 分钟短促切换 ${nudge.count || 4} 次`;
+      ? `饮食节律提醒 · 当前为「${modeNames[nudge.mode] || '原切深读食谱'}」，留意短促碎片零食摄入`
+      : `细嚼慢咽提醒 · 近 10 分钟连续快刷 ${nudge.count || 4} 页，不妨放慢节奏`;
     const orbColor = nudge.kind === 'diet_drift' ? '#38bdf8' : '#fbbf24';
     shadow.innerHTML = `
       <style>
@@ -137,15 +255,21 @@
     // Skip password pages and remove form/editable content before extracting text.
     if (document.querySelector('input[type="password"]')) return null;
     const cloned = document.cloneNode(true);
+    const signals = collectRawDomSignals(cloned);
     cloned.querySelectorAll('form,input,textarea,select,[contenteditable],[role="textbox"],script,style,noscript').forEach(node => node.remove());
     const fallback = cloned.querySelector('article,main,[role="main"]') || cloned.body;
     const fallbackText = clean(fallback?.textContent);
     let article;
     try { if (typeof Readability !== 'undefined') article = new Readability(cloned).parse(); } catch { /* bounded fallback below */ }
+    const title = clean(article?.title || document.title).slice(0, 300);
+    const author = clean(article?.byline || signals.author).slice(0, 120) || null;
     return {
-      url: location.href, title: clean(article?.title || document.title).slice(0, 300),
+      url: location.href, title,
       text: (clean(article?.textContent) || fallbackText).slice(0, 1000), ts: Date.now(),
-      lang: document.documentElement.lang || navigator.language || 'zh-CN', channel: inferChannel(location.href),
+      lang: document.documentElement.lang || navigator.language || 'zh-CN',
+      channel: inferChannel(location.href),
+      author,
+      tags: distillPageTags(title, location.href, signals),
     };
   }
   async function capture() {

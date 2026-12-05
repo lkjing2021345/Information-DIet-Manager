@@ -225,3 +225,51 @@ test('content script reports active dwell and scroll depth on visibility hide af
   await tick();
   assert.equal(requests.filter(r => r.type === 'RECORD_VISIT').length, 1);
 });
+
+test('content script distills clean page nutrition tags and author while rejecting SEO boilerplate', async () => {
+  let now = 300000, nextId = 0;
+  const timers = new Map(), requests = [];
+  const location = { href: 'https://douban.com/review/100200/' };
+  const metaNodes = [
+    { tagName: 'META', getAttribute: k => (k === 'property' ? 'article:tag' : k === 'content' ? 'IMAX声效' : null) },
+    { tagName: 'META', getAttribute: k => (k === 'name' ? 'keywords' : k === 'content' ? '豆瓣,首页,官方,丹尼斯·维伦纽瓦,https://bad.com' : null) },
+    { tagName: 'META', getAttribute: k => (k === 'name' ? 'author' : k === 'content' ? '林深' : null) },
+  ];
+  const cloned = {
+    querySelectorAll: selector => selector.includes('article:tag') ? metaNodes : [],
+    querySelector: () => ({ textContent: '这是一篇关于科幻电影声场与摄影构图的深度影评长文。'.repeat(6) }),
+  };
+  const document = {
+    visibilityState: 'visible',
+    title: '《沙丘2》视听语言与沙漠美学影评【原创】',
+    documentElement: { lang: 'zh-CN' },
+    querySelector: () => null,
+    cloneNode: () => cloned,
+    addEventListener() {},
+  };
+  const chrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: (msg, cb) => {
+        requests.push(msg);
+        cb(msg.type === 'CAN_COLLECT'
+          ? { ok: true, enabled: true, allowed: true, minTextLength: 40 }
+          : { ok: true, reason: 'queued' });
+      },
+    },
+  };
+  class Clock extends Date { static now() { return now; } }
+  vm.runInNewContext(source('content.js'), {
+    chrome, location, document, navigator: { language: 'zh-CN' }, Date: Clock, URL,
+    window: { addEventListener() {} },
+    MutationObserver: class { observe() {} },
+    setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id), setInterval() {},
+  });
+  now += 301;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  const ingest = requests.find(r => r.type === 'INGEST_ITEM');
+  assert.equal(ingest.payload.author, '林深');
+  assert.deepEqual([...ingest.payload.tags], ['IMAX声效', '沙丘2', '丹尼斯·维伦纽瓦', '影评']);
+});
