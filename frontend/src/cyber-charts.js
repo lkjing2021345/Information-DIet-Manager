@@ -254,33 +254,79 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
     itemStyle: { color: colorFor(id, settings) },
   }))
   const pieGraphics = pieData.length ? [] : polarStandbyGraphics(labels.noData, ui, settings.isLightMode)
-  if (category !== 'global' && pieData.length) {
-    pieGraphics.push({
-      type: 'group',
-      left: 'center',
-      top: '40%',
-      cursor: 'pointer',
-      onclick: () => onSelect('global'),
-      children: [
-        {
-          type: 'rect',
-          left: 'center',
-          top: 'center',
-          shape: { r: 16, width: 92, height: 30 },
-          style: {
-            fill: settings.isLightMode ? 'rgba(15,23,42,0.05)' : 'rgba(255,255,255,0.07)',
-            stroke: settings.themeColor,
-            lineWidth: 1,
+  if (pieData.length) {
+    const totalPie = pieData.reduce((sum, item) => sum + item.value, 0)
+    if (category === 'global') {
+      pieGraphics.push({
+        type: 'group',
+        left: 'center',
+        top: '37%',
+        silent: true,
+        children: [
+          {
+            type: 'text',
+            left: 'center',
+            top: 0,
+            style: {
+              text: String(totalPie),
+              fill: settings.isLightMode ? '#0f172a' : '#f8fafc',
+              fontFamily: ui.fontFamily,
+              fontSize: 26,
+              fontWeight: '700',
+            },
           },
-        },
-        {
-          type: 'text',
-          left: 'center',
-          top: 'center',
-          style: { text: labels.returnGlobal, fill: settings.themeColor, fontFamily: ui.fontFamily, fontSize: 12, fontWeight: '600' },
-        },
-      ],
-    })
+          {
+            type: 'text',
+            left: 'center',
+            top: 30,
+            style: {
+              text: labels.pieCenterSamples || '',
+              fill: settings.isLightMode ? '#64748b' : '#94a3b8',
+              fontFamily: ui.fontFamily,
+              fontSize: 11,
+              fontWeight: '500',
+            },
+          },
+        ],
+      })
+    } else {
+      const catCount = Number(analysis?.counts?.[category] || 0)
+      const pctText = totalPie > 0 ? `${Number(((catCount / totalPie) * 100).toFixed(1))}%` : '0%'
+      const activeHue = colorFor(category, settings)
+      pieGraphics.push({
+        type: 'group',
+        left: 'center',
+        top: '36%',
+        cursor: 'pointer',
+        onclick: () => onSelect('global'),
+        children: [
+          {
+            type: 'text',
+            left: 'center',
+            top: 0,
+            style: {
+              text: pctText,
+              fill: activeHue,
+              fontFamily: ui.fontFamily,
+              fontSize: 23,
+              fontWeight: '700',
+            },
+          },
+          {
+            type: 'text',
+            left: 'center',
+            top: 28,
+            style: {
+              text: `${labels.categoryName(category)} · ${labels.returnGlobal}`,
+              fill: settings.isLightMode ? '#334155' : '#cbd5e1',
+              fontFamily: ui.fontFamily,
+              fontSize: 11,
+              fontWeight: '600',
+            },
+          },
+        ],
+      })
+    }
   }
   const pie = {
     textStyle,

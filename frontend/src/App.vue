@@ -192,7 +192,14 @@
               <h2 :title="t.categoriesHint">{{ t.categories }}</h2>
               <p class="card-subtitle">{{ t.categoriesSub }}</p>
             </div>
-            <span v-if="category !== 'global'" class="card-pill accent-pill">{{ categoryLabel(category) }}</span>
+            <button
+              v-if="category !== 'global'"
+              type="button"
+              class="card-pill accent-pill clickable-card-pill"
+              @click="category = 'global'"
+            >
+              {{ categoryLabel(category) }} · {{ t.returnGlobal }} ×
+            </button>
           </div>
           <div ref="pieRef" class="chart-container" role="img" :aria-label="t.categories"></div>
         </article>
@@ -204,7 +211,7 @@
               <p class="card-subtitle">{{ t.graphHint }}</p>
             </div>
             <span class="card-pill" data-testid="constellation-badge">
-              {{ isLiveConstellation ? `${t.constellationLiveBadge} (${metabolismData.constellation.nodeCount})` : t.constellationFallbackBadge }}
+              {{ constellationBadgeText }}
             </span>
           </div>
           <div ref="graphRef" class="chart-container" role="img" :aria-label="t.graphHint"></div>
@@ -216,6 +223,14 @@
               <h2 :title="t.repetitionHint">{{ category === 'global' ? t.repetition : `${categoryLabel(category)} · ${t.repetition}` }}</h2>
               <p class="card-subtitle">{{ t.repetitionSub }}</p>
             </div>
+            <span
+              v-if="echoDiagnosticBadge"
+              class="card-pill"
+              :class="`tone-${echoDiagnosticBadge.tone}`"
+              data-testid="echo-diagnostic-badge"
+            >
+              {{ echoDiagnosticBadge.label }}
+            </span>
           </div>
           <div ref="repeatRef" class="chart-container" role="img" :aria-label="t.repetitionHint"></div>
         </article>
@@ -225,6 +240,11 @@
             <div>
               <h2 :title="t.sentimentHint">{{ category === 'global' ? t.sentiment : `${categoryLabel(category)} · ${t.sentiment}` }}</h2>
               <p class="card-subtitle">{{ t.sentimentSub }}</p>
+            </div>
+            <div v-if="sentimentSpectrumBar" class="sentiment-mini-spectrum" :title="sentimentMixLabel || ''" data-testid="sentiment-spectrum-bar">
+              <span class="sent-seg pos" :style="{ width: `${sentimentSpectrumBar.pos}%` }"></span>
+              <span class="sent-seg neu" :style="{ width: `${sentimentSpectrumBar.neu}%` }"></span>
+              <span class="sent-seg neg" :style="{ width: `${sentimentSpectrumBar.neg}%` }"></span>
             </div>
           </div>
           <div ref="sentimentRef" class="chart-container" role="img" :aria-label="t.sentimentHint"></div>
@@ -315,7 +335,7 @@
       @delete-all="deleteAll"
     />
 
-    <!-- Right-Side Spatial Glass Reading Trace Drawer -->
+    <!-- Right-Side Cognitive Digestion Capsule & Expandable Dual-Column Gallery -->
     <RecordsDrawer
       ref="recordsDialog"
       :open="drawerOpen"
@@ -326,10 +346,13 @@
       :tags="recordTags"
       :theme-color="settings.themeColor"
       :highlighted-id="highlightedRecordId"
+      :resonance-map="drawerResonanceMap"
+      :resonance-loading-id="drawerResonanceLoadingId"
       :lang="lang"
       :t="t"
       @close="closeRecords"
       @load-more="fetchRecords(true)"
+      @find-resonance="loadDrawerItemResonance"
     />
 
     <!-- 60s Mindful Breathing Sanctuary Overlay -->
@@ -479,6 +502,8 @@ const inferenceData = ref(null), inferenceLoading = ref(false)
 const pendingPairings = ref(null), pairingsLoading = ref(false)
 const rankedData = ref(null), rankedLoading = ref(false)
 const similarData = ref(null), similarLoading = ref(false)
+const drawerResonanceMap = reactive({})
+const drawerResonanceLoadingId = ref(null)
 
 let dataGeneration = 0
 const emptyRecords = () => ({ items: [], total: null, page: 0, pageSize: 50, hasMore: false, nextCursor: null, snapshotAt: null })
@@ -541,6 +566,48 @@ const sentimentMixLabel = computed(() => {
   return `${t.value.positive} ${fmt(dist.positive)}% · ${t.value.neutral} ${fmt(dist.neutral)}% · ${t.value.negative} ${fmt(dist.negative)}%`
 })
 
+const constellationBadgeText = computed(() => {
+  if (!isLiveConstellation.value) return t.value.constellationFallbackBadge
+  const c = metabolismData.value?.constellation
+  const nodes = Number(c?.nodeCount || 0)
+  const edges = Number(c?.edgeCount || 0)
+  return edges > 0
+    ? `${t.value.constellationLiveBadge} (${nodes} · ${edges} ${t.value.constellationBridges})`
+    : `${t.value.constellationLiveBadge} (${nodes})`
+})
+
+const echoDiagnosticBadge = computed(() => {
+  if (analysis.value.status !== 'ready') return null
+  const pts = (analysis.value.series?.[category.value]?.repeat || []).filter(v => typeof v === 'number' && Number.isFinite(v))
+  if (!pts.length) return null
+  const mean = Number((pts.reduce((s, v) => s + v, 0) / pts.length).toFixed(1))
+  const peak = Number(Math.max(...pts).toFixed(1))
+  if (peak >= 35) return { tone: 'amber', label: t.value.echoPeak.replace('{peak}', peak) }
+  if (mean <= 15) return { tone: 'emerald', label: t.value.echoDiverse.replace('{mean}', mean) }
+  return { tone: 'cyan', label: t.value.echoModerate.replace('{mean}', mean) }
+})
+
+const sentimentSpectrumBar = computed(() => {
+  if (analysis.value.status !== 'ready') return null
+  if (category.value === 'global') {
+    const dist = analysis.value.sentimentDistribution || {}
+    if (!Object.keys(dist).length) return null
+    const pos = Math.max(0, Number(dist.positive) || 0)
+    const neu = Math.max(0, Number(dist.neutral) || 0)
+    const neg = Math.max(0, Number(dist.negative) || 0)
+    return (pos + neu + neg) > 0 ? { pos, neu, neg } : null
+  }
+  const s = analysis.value.series?.[category.value]
+  if (!s) return null
+  const avg = arr => {
+    const valid = (arr || []).filter(v => typeof v === 'number' && Number.isFinite(v))
+    return valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null
+  }
+  const pos = avg(s.positive), neu = avg(s.neutral), neg = avg(s.negative)
+  if (pos === null || neu === null || neg === null || (pos + neu + neg) <= 0) return null
+  return { pos, neu, neg }
+})
+
 const categoryLabel = key => key === 'global' ? t.value.allCategories : (t.value.cats[key] || key)
 const sourceLabel = source => source === 'plugin' ? t.value.plugin : source === 'import' ? t.value.imported : (source || t.value.unknown)
 const formatTime = value => typeof value === 'number' && Number.isFinite(new Date(value).getTime())
@@ -561,6 +628,8 @@ function resetData({ preserveFilters = false } = {}) {
   analysis.value = emptyAnalysis(); category.value = 'global'; deleteRecordId.value = ''
   summaryData.value = null; historyData.value = null; summaryError.value = ''
   attentionData.value = null; inferenceData.value = null; pendingPairings.value = null; rankedData.value = null; similarData.value = null
+  for (const k of Object.keys(drawerResonanceMap)) delete drawerResonanceMap[k]
+  drawerResonanceLoadingId.value = null
   metabolismData.value = null
   highlightedRecordId.value = null
   if (!preserveFilters) {
@@ -838,6 +907,24 @@ async function resolvePairing(requestId, approve) {
   }
 }
 
+async function loadDrawerItemResonance(id) {
+  if (!connected.value || maintenance.value || !id || drawerResonanceLoadingId.value) return
+  if (drawerResonanceMap[id]) return
+  drawerResonanceLoadingId.value = id
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.get(`/items/${id}/similar`, { params: { limit: 3 } })
+    if (epoch === dataGeneration) drawerResonanceMap[id] = similarItemsList(data).items || []
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') {
+      disconnect()
+      connectionMessage.value = t.value.keyError
+    }
+  } finally {
+    if (drawerResonanceLoadingId.value === id) drawerResonanceLoadingId.value = null
+  }
+}
+
 async function loadSimilarRecords(id) {
   if (!connected.value || maintenance.value || !id || similarLoading.value) return
   similarLoading.value = true
@@ -1079,6 +1166,7 @@ function updateCharts() {
       noData: t.value.noData,
       missingMetric: t.value.missingMetric,
       returnGlobal: t.value.returnGlobal,
+      pieCenterSamples: t.value.pieCenterSamples,
       sent: [t.value.positive, t.value.neutral, t.value.negative],
       graphRoot: t.value.graphRoot,
     },
@@ -1476,6 +1564,48 @@ onUnmounted(() => {
   color: var(--primary-color);
   border-color: color-mix(in srgb, var(--primary-color) 36%, transparent);
 }
+.clickable-card-pill {
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+.clickable-card-pill:hover {
+  background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+  border-color: var(--primary-color);
+}
+.card-pill.tone-emerald {
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.34);
+  background: rgba(16, 185, 129, 0.08);
+}
+.card-pill.tone-cyan {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.34);
+  background: rgba(56, 189, 248, 0.08);
+}
+.card-pill.tone-amber {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.08);
+}
+.sentiment-mini-spectrum {
+  width: 96px;
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  gap: 1.5px;
+  background: var(--glass-bg-subtle);
+  flex-shrink: 0;
+}
+.sent-seg {
+  height: 100%;
+  transition: width 0.35s var(--spring-out);
+}
+.sent-seg.pos { background: #10b981; }
+.sent-seg.neu { background: #94a3b8; }
+.sent-seg.neg { background: #f59e0b; }
 
 .chart-container {
   width: 100%;
