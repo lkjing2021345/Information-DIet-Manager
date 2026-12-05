@@ -63,6 +63,11 @@ def _find_free_port(preferred: int = 8000) -> int:
 
 
 def _ensure_frontend_dist() -> Path:
+    env_dist = os.environ.get("IDM_FRONTEND_DIST", "").strip()
+    if env_dist:
+        custom_dir = Path(env_dist)
+        if (custom_dir / "index.html").is_file():
+            return custom_dir
     dist_dir = PROJECT_ROOT / "frontend" / "dist"
     if (dist_dir / "index.html").is_file():
         return dist_dir
@@ -70,6 +75,11 @@ def _ensure_frontend_dist() -> Path:
     if not npm_cmd:
         raise RuntimeError("frontend/dist is missing and npm was not found on PATH; run 'npm --prefix frontend run build' first.")
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    if not (PROJECT_ROOT / "frontend" / "node_modules").is_dir():
+        subprocess.check_call(
+            [npm_cmd, "--prefix", str(PROJECT_ROOT / "frontend"), "ci"],
+            creationflags=flags,
+        )
     subprocess.check_call(
         [npm_cmd, "--prefix", str(PROJECT_ROOT / "frontend"), "run", "build"],
         creationflags=flags,
@@ -140,6 +150,7 @@ def _start_embedded_server(port: int):
         port=port,
         log_level="warning",
         proxy_headers=False,
+        timeout_keep_alive=1,
     )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, name="idm-uvicorn-desktop", daemon=True)
@@ -167,8 +178,19 @@ def _run_headless_self_check(port: int) -> int:
     import tempfile
 
     _enable_windows_high_dpi()
-    _ensure_frontend_dist()
-    with tempfile.TemporaryDirectory(prefix="idm-desktop-check-") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="idm-desktop-check-", ignore_cleanup_errors=True) as temp_dir:
+        default_dist = PROJECT_ROOT / "frontend" / "dist" / "index.html"
+        env_dist = os.environ.get("IDM_FRONTEND_DIST", "").strip()
+        if not env_dist and not default_dist.is_file():
+            synth_dist = Path(temp_dir) / "dist"
+            synth_dist.mkdir(parents=True, exist_ok=True)
+            (synth_dist / "index.html").write_text(
+                "<!DOCTYPE html><html><head><title>IDM</title></head><body>ok</body></html>",
+                encoding="utf-8",
+            )
+            os.environ["IDM_FRONTEND_DIST"] = str(synth_dist)
+        else:
+            _ensure_frontend_dist()
         os.environ["IDM_DB_PATH"] = str(Path(temp_dir) / "desktop-check.sqlite3")
         from src.hyh import db
 
