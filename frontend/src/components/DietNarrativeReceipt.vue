@@ -449,29 +449,29 @@ const archetype = computed(() => {
     return props.lang === 'zh'
       ? {
         tone: 'amber',
-        badge: `${periodZh}高频巡航 · 注意力偏碎`,
-        headline: `近 ${props.windowDays} 天短促跳切偏多，建议在主力阅读时段开启「深度攻坚」收拢娱乐与社交干扰。`,
+        badge: `${periodZh}快刷偏多 · 零食感偏重`,
+        headline: `近 ${props.windowDays} 天短促秒关连刷占比较高，可切至「原切深读」或「低钠清淡」食谱，少吃算法投喂的空热量碎片。`,
       }
       : {
         tone: 'amber',
-        badge: `${periodEn || 'Active'} Rapid Skimming`,
-        headline: `Frequent <15s page switches over the past ${props.windowDays} days; try Deep Work mode during focus hours.`,
+        badge: `${periodEn || 'Active'} Heavy Snacking`,
+        headline: `Frequent <15s rapid skims over the past ${props.windowDays} days; switch to Whole-Food or Low-Sodium diet mode to slow down.`,
       }
   }
 
   if (deepScore !== null && deepScore >= 70) {
-    const topStr = topTopic.value ? `以「${topTopic.value.label}」为核心供能，` : ''
-    const echoStr = props.echoMeta?.cleanLabel ? `${props.echoMeta.cleanLabel}。` : '跨领域涉猎均衡。'
+    const topStr = topTopic.value ? `「${topTopic.value.label}」风味摄入最丰盛，` : ''
+    const echoStr = props.echoMeta?.cleanLabel ? `${props.echoMeta.cleanLabel}。` : '跨领域口味均衡。'
     return props.lang === 'zh'
       ? {
         tone: 'emerald',
-        badge: `${periodZh}深潜型 · 高纯度摄入`,
-        headline: `近 ${props.windowDays} 天长文精读占比达 ${Math.round(deepScore)}%，${topStr}${echoStr}`,
+        badge: `${periodZh}细嚼慢咽 · 原切高吸收`,
+        headline: `近 ${props.windowDays} 天长篇细读占比达 ${Math.round(deepScore)}%，${topStr}${echoStr}`,
       }
       : {
         tone: 'emerald',
-        badge: `${periodEn || 'Sustained'} Deep Immersion`,
-        headline: `${Math.round(deepScore)}% sustained deep-reading share across ${processedCount.value} archived pages over ${props.windowDays} days.`,
+        badge: `${periodEn || 'Sustained'} Whole-Food Digestion`,
+        headline: `${Math.round(deepScore)}% whole-food deep reading share across ${processedCount.value} pages over ${props.windowDays} days.`,
       }
   }
 

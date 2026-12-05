@@ -16,10 +16,10 @@ export const ACCENT_PRESETS = [
 ]
 
 export const DIET_MODES = [
-  { id: 'balanced', zh: '均衡代谢', en: 'Balanced', descZh: '兼顾长文精读与跨领域摄入', descEn: 'Balance sustained reading with broad topics', hue: '#38bdf8', cadenceHz: 0.10 },
-  { id: 'deep_work', zh: '深度攻坚', en: 'Deep Work', descZh: '聚焦深度阅读，收敛娱乐与社交干扰', descEn: 'Focus on sustained reading and mute distractions', hue: '#60a5fa', cadenceHz: 0.085 },
-  { id: 'exploration', zh: '漫游探索', en: 'Exploration', descZh: '拓展跨界主题，打破单一视角回音', descEn: 'Broaden cross-domain discovery', hue: '#818cf8', cadenceHz: 0.12 },
-  { id: 'detox', zh: '睡前降噪', en: 'Calm Detox', descZh: '放缓呼吸节律，降低高刺激信息摄入', descEn: 'Wind down high-stimulation intake', hue: '#10b981', cadenceHz: 0.07 },
+  { id: 'balanced', zh: '均衡膳食', en: 'Balanced Diet', descZh: '兼顾长篇细嚼与多元风味涉猎', descEn: 'Balance sustained reading with diverse flavors', hue: '#38bdf8', cadenceHz: 0.10 },
+  { id: 'deep_work', zh: '原切深读', en: 'Whole-Food Read', descZh: '细嚼慢咽长篇好内容，少吃短促碎片零食', descEn: 'Savor whole-food reads and curb quick snacking', hue: '#60a5fa', cadenceHz: 0.085 },
+  { id: 'exploration', zh: '风味漫游', en: 'Flavor Roam', descZh: '拓宽跨界口味，跳出单一算法投喂', descEn: 'Explore broad topics beyond algorithmic echo', hue: '#818cf8', cadenceHz: 0.12 },
+  { id: 'detox', zh: '低钠清淡', en: 'Low-Sodium Calm', descZh: '收敛高频秒关连刷与强争议情绪过载', descEn: 'Reduce rapid bingeing and high-sodium outrage', hue: '#10b981', cadenceHz: 0.07 },
 ]
 
 export const MESSAGES = {
