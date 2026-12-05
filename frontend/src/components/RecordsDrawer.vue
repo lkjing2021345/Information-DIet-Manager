@@ -402,15 +402,42 @@ function compactTelemetry(item) {
   return parts.join('  ')
 }
 
+const tagFilteredItems = computed(() => {
+  const list = props.records.items || []
+  if (!selectedTags.value.length) return list
+  return list.filter(it => {
+    const tgs = itemTags(it)
+    return selectedTags.value.some(sel => tgs.includes(sel))
+  })
+})
+
+const lensItems = computed(() => {
+  const list = props.records.items || []
+  if (activeLens.value === 'deep') return list.filter(it => digestionTier(it) === 'deep')
+  if (activeLens.value === 'continue') return list.filter(it => digestionTier(it) === 'continue')
+  if (activeLens.value === 'skim') return list.filter(it => digestionTier(it) === 'skim')
+  if (activeLens.value === 'revisit') return list.filter(it => visitsOf(it) >= 2)
+  return list
+})
+
+const visibleItems = computed(() => {
+  const list = lensItems.value
+  if (!selectedTags.value.length) return list
+  return list.filter(it => {
+    const tgs = itemTags(it)
+    return selectedTags.value.some(sel => tgs.includes(sel))
+  })
+})
+
 const totalLoadedDwellLabel = computed(() => {
-  const sum = (props.records.items || []).reduce((acc, it) => acc + dwellMsOf(it), 0)
+  const sum = visibleItems.value.reduce((acc, it) => acc + dwellMsOf(it), 0)
   return sum > 0 ? formatDwell(sum) : ''
 })
 
-const hasMeasuredDwell = computed(() => (props.records.items || []).some(it => dwellMsOf(it) > 0))
+const hasMeasuredDwell = computed(() => tagFilteredItems.value.some(it => dwellMsOf(it) > 0))
 
 const tierCounts = computed(() => {
-  const items = props.records.items || []
+  const items = tagFilteredItems.value
   let deep = 0, cont = 0, skim = 0, revisit = 0, steady = 0
   for (const it of items) {
     const tier = digestionTier(it)
@@ -442,19 +469,28 @@ const lensOptions = computed(() => [
 
 const tagStats = computed(() => {
   const counts = new Map()
-  for (const it of props.records.items || []) {
+  for (const it of lensItems.value) {
     for (const tg of new Set(itemTags(it))) {
       counts.set(tg, (counts.get(tg) || 0) + 1)
     }
   }
-  // Include any passed props.tags and sort by descending count while preserving discovery order on ties
-  for (const tg of props.tags || []) {
-    if (!counts.has(tg)) counts.set(tg, 1)
+  if (activeLens.value === 'all') {
+    for (const tg of props.tags || []) {
+      if (!counts.has(tg)) counts.set(tg, 1)
+    }
   }
   return [...counts.entries()]
     .map(([name, count], idx) => ({ name, count, idx }))
     .sort((a, b) => b.count - a.count || a.idx - b.idx)
     .slice(0, 24)
+})
+
+watch(activeLens, () => {
+  showAllTags.value = false
+  const validSet = new Set(tagStats.value.map(entry => entry.name))
+  if (selectedTags.value.length) {
+    selectedTags.value = selectedTags.value.filter(tg => validSet.has(tg))
+  }
 })
 
 const displayedTags = computed(() => (
@@ -482,22 +518,6 @@ function tagStyle(name) {
     backgroundColor: `color-mix(in srgb, ${props.themeColor} 9%, transparent)`,
   }
 }
-
-const visibleItems = computed(() => {
-  let list = props.records.items || []
-  if (activeLens.value === 'deep') list = list.filter(it => digestionTier(it) === 'deep')
-  else if (activeLens.value === 'continue') list = list.filter(it => digestionTier(it) === 'continue')
-  else if (activeLens.value === 'skim') list = list.filter(it => digestionTier(it) === 'skim')
-  else if (activeLens.value === 'revisit') list = list.filter(it => visitsOf(it) >= 2)
-
-  if (selectedTags.value.length) {
-    list = list.filter(it => {
-      const tgs = itemTags(it)
-      return selectedTags.value.some(sel => tgs.includes(sel))
-    })
-  }
-  return list
-})
 
 function toggleResonance(id) {
   if (expandedResonanceId.value === id) {
