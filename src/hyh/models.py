@@ -119,3 +119,21 @@ class DietModePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: str = Field(..., pattern=r"^(balanced|deep_work|exploration|detox)$")
 
+
+class NutritionConfigPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["disabled", "ollama", "openai_compatible"]
+    base_url: Optional[str] = Field(default=None, max_length=512)
+    model: Optional[str] = Field(default=None, max_length=120)
+    allow_remote_api: Optional[bool] = None
+    api_key: Optional[str] = Field(default=None, max_length=256)
+    clear_api_key: bool = False
+
+
+class NutritionBatchPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limit: int = Field(default=8, strict=True, ge=1, le=20)
+    scope: Literal["priority", "recent"] = "priority"
+    force: bool = False
+
+

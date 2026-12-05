@@ -62,6 +62,16 @@ from .local_inference import (
     embed_texts,
     get_inference_status,
 )
+from .llm_nutrition import (
+    NutritionConfigError,
+    NutritionInferenceError,
+    analyze_batch_nutrition,
+    analyze_single_item_nutrition,
+    close_nutrition_sidecar,
+    enrich_items_with_nutrition,
+    get_public_llm_config,
+    save_llm_config,
+)
 from .models import (
     DesktopExchangePayload,
     DietModePayload,
@@ -69,6 +79,8 @@ from .models import (
     IngestItem,
     IngestRequest,
     MAX_INGEST_TS,
+    NutritionBatchPayload,
+    NutritionConfigPayload,
     PairingClaimPayload,
     PairingRequestPayload,
     VisitTelemetryAck,
@@ -871,6 +883,7 @@ async def lifespan(_app: FastAPI):
             # Retain the OS database lock until their actual workers finish.
             await work_owner.drain()
             close_search_sidecar(db.DB_PATH)
+            close_nutrition_sidecar(db.DB_PATH)
 
 
 app = FastAPI(
@@ -1056,6 +1069,7 @@ def list_items(
     from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     include_attention: bool = Query(False),
+    include_nutrition: bool = Query(False),
 ) -> Dict[str, Any]:
     if cursor is not None and pagination != "cursor":
         raise HTTPException(400, detail="A cursor requires pagination=cursor.")
@@ -1067,6 +1081,7 @@ def list_items(
         page_size = limit
     offset = (page - 1) * page_size
     attention_by_id: Dict[int, Dict[str, Any]] = {}
+    nutrition_by_id: Dict[int, Dict[str, Any]] = {}
     with get_conn() as conn:
         conn.execute("BEGIN")
         where_sql, where_params, filter_hash = _build_items_filter(
@@ -1090,6 +1105,8 @@ def list_items(
             metadata = {"page": page, "page_size": page_size, "total": total}
         if include_attention and rows:
             attention_by_id = enrich_items_with_attention(conn, [int(r["id"]) for r in rows])
+    if include_nutrition and rows:
+        nutrition_by_id = enrich_items_with_nutrition(db.DB_PATH, [int(r["id"]) for r in rows])
     items: List[Dict[str, Any]] = []
     for row in rows:
         item: Dict[str, Any] = dict(row)
@@ -1100,6 +1117,8 @@ def list_items(
                 int(item["id"]),
                 {"visit_count": 0, "total_dwell_ms": 0, "max_scroll_pct": None, "last_visited_at": None},
             )
+        if include_nutrition:
+            item["nutrition"] = nutrition_by_id.get(int(item["id"]))
         items.append(item)
     return {**metadata, "items": items}
 
@@ -2003,6 +2022,72 @@ def update_diet_mode(payload: DietModePayload) -> Dict[str, Any]:
 @app.get("/diet/pulse")
 def read_diet_pulse() -> Dict[str, Any]:
     return get_active_diet_mode(db.DB_PATH)
+
+
+def _analyze_item_nutrition_sync(item_id: int, force: bool) -> Dict[str, Any]:
+    with get_conn() as conn:
+        card, cached = analyze_single_item_nutrition(conn, db.DB_PATH, item_id=item_id, force=force)
+    return {"nutrition": card, "cached": cached, "experimental": True}
+
+
+def _analyze_batch_nutrition_sync(limit: int, scope: str, force: bool) -> Dict[str, Any]:
+    with get_conn() as conn:
+        return analyze_batch_nutrition(conn, db.DB_PATH, limit=limit, scope=scope, force=force)
+
+
+@app.get("/nutrition/config")
+async def read_nutrition_config(probe_ollama: bool = Query(False)) -> Dict[str, Any]:
+    if probe_ollama:
+        return await run_owned_sync(get_public_llm_config, db_path=db.DB_PATH, probe_ollama=True)
+    return get_public_llm_config(db.DB_PATH, probe_ollama=False)
+
+
+@app.post("/nutrition/config")
+async def update_nutrition_config(payload: NutritionConfigPayload, request: Request) -> Dict[str, Any]:
+    if request.headers.get("X-IDM-Confirm") != "update-llm-config":
+        raise HTTPException(status_code=400, detail="Explicit operation confirmation required")
+    try:
+        return await run_owned_sync(
+            save_llm_config,
+            db_path=db.DB_PATH,
+            provider=payload.provider,
+            base_url=payload.base_url,
+            model=payload.model,
+            allow_remote_api=payload.allow_remote_api,
+            api_key=payload.api_key,
+            clear_api_key=payload.clear_api_key,
+        )
+    except NutritionConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@app.post("/nutrition/analyze/{item_id}")
+async def run_item_nutrition(item_id: int, force: bool = Query(False)) -> Dict[str, Any]:
+    if not 1 <= item_id <= 2**63 - 1:
+        raise HTTPException(status_code=404, detail="Record not found")
+    try:
+        return await run_owned_sync(_analyze_item_nutrition_sync, item_id=item_id, force=force)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Record not found") from None
+    except NutritionConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except NutritionInferenceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+@app.post("/nutrition/analyze_batch")
+async def run_batch_nutrition(payload: NutritionBatchPayload) -> Dict[str, Any]:
+    try:
+        return await run_owned_sync(
+            _analyze_batch_nutrition_sync,
+            limit=payload.limit,
+            scope=payload.scope,
+            force=payload.force,
+        )
+    except NutritionConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except NutritionInferenceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
 

@@ -398,6 +398,11 @@
       :has-import-file="Boolean(importFile)"
       :has-restore-file="Boolean(restoreFile)"
       :items="records.items"
+      :nutrition-config="nutritionConfig"
+      :nutrition-draft="nutritionDraft"
+      :nutrition-saving="nutritionSaving"
+      :nutrition-batch-loading="nutritionBatchLoading"
+      :nutrition-message="nutritionMessage"
       @close="closeSettings"
       @connect="connect"
       @disconnect="disconnect"
@@ -410,6 +415,9 @@
       @load-history="loadAnalysisHistory"
       @check-inference="loadInferenceStatus"
       @reindex-embeddings="reindexEmbeddings"
+      @save-nutrition-config="saveNutritionConfig"
+      @probe-ollama="probeOllamaModels"
+      @run-batch-nutrition="runBatchNutrition"
       @select-import="selectImportFile"
       @submit-import="submitImport"
       @export-download="downloadExport"
@@ -435,11 +443,14 @@
       :initial-lens="requestedDrawerLens"
       :resonance-map="drawerResonanceMap"
       :resonance-loading-id="drawerResonanceLoadingId"
+      :nutrition-enabled="Boolean(nutritionConfig?.enabled)"
+      :nutrition-loading-id="drawerNutritionLoadingId"
       :lang="lang"
       :t="t"
       @close="closeRecords"
       @load-more="fetchRecords(true)"
       @find-resonance="loadDrawerItemResonance"
+      @analyze-nutrition="analyzeItemNutrition"
     />
   </div>
 </template>
@@ -588,6 +599,18 @@ const rankedData = ref(null), rankedLoading = ref(false)
 const similarData = ref(null), similarLoading = ref(false)
 const drawerResonanceMap = reactive({})
 const drawerResonanceLoadingId = ref(null)
+const nutritionConfig = ref(null)
+const nutritionDraft = reactive({
+  provider: 'disabled',
+  baseUrl: 'http://127.0.0.1:11434',
+  model: 'qwen2.5:3b',
+  apiKey: '',
+  allowRemoteApi: false,
+})
+const nutritionSaving = ref(false)
+const nutritionBatchLoading = ref(false)
+const nutritionMessage = ref('')
+const drawerNutritionLoadingId = ref(null)
 
 let dataGeneration = 0
 const emptyRecords = () => ({ items: [], total: null, page: 0, pageSize: 50, hasMore: false, nextCursor: null, snapshotAt: null })
@@ -810,6 +833,10 @@ function resetData({ preserveFilters = false } = {}) {
   attentionData.value = null; inferenceData.value = null; pendingPairings.value = null; rankedData.value = null; similarData.value = null
   for (const k of Object.keys(drawerResonanceMap)) delete drawerResonanceMap[k]
   drawerResonanceLoadingId.value = null
+  drawerNutritionLoadingId.value = null
+  nutritionConfig.value = null
+  nutritionMessage.value = ''
+  nutritionDraft.apiKey = ''
   metabolismData.value = null
   constellationBridgeOnly.value = false
   highlightedRecordId.value = null
@@ -868,6 +895,7 @@ async function connect() {
     connected.value = true; serviceOnline.value = true; keyDraft.value = ''
     await fetchRecords()
     refreshMetabolism()
+    loadNutritionConfig()
   } catch {
     connected.value = false
     connectionMessage.value = t.value.keyError
@@ -1060,6 +1088,131 @@ async function reindexEmbeddings() {
   }, '', { clearView: false })
 }
 
+function syncNutritionDraftFromConfig(cfg) {
+  if (!cfg || typeof cfg !== 'object') return
+  nutritionConfig.value = cfg
+  nutritionDraft.provider = cfg.provider || 'disabled'
+  nutritionDraft.baseUrl = cfg.base_url || 'http://127.0.0.1:11434'
+  nutritionDraft.model = cfg.model || 'qwen2.5:3b'
+  nutritionDraft.allowRemoteApi = Boolean(cfg.allow_remote_api)
+  nutritionDraft.apiKey = ''
+}
+
+async function loadNutritionConfig(probe = false) {
+  if (!connected.value || !api) return
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.get('/nutrition/config', { params: probe ? { probe_ollama: true } : undefined })
+    if (epoch === dataGeneration) syncNutritionDraftFromConfig(data)
+  } catch { /* Optional sidecar endpoint: ignore silently when unavailable */ }
+}
+
+async function probeOllamaModels() {
+  if (!connected.value || !api || nutritionSaving.value) return
+  nutritionSaving.value = true
+  nutritionMessage.value = ''
+  try {
+    await loadNutritionConfig(true)
+    if (nutritionConfig.value?.ollama_models?.length && !nutritionDraft.model) {
+      nutritionDraft.model = nutritionConfig.value.ollama_models[0]
+    }
+  } finally {
+    nutritionSaving.value = false
+  }
+}
+
+async function saveNutritionConfig() {
+  if (!connected.value || !api || maintenance.value || nutritionSaving.value) return
+  nutritionSaving.value = true
+  nutritionMessage.value = ''
+  const epoch = dataGeneration
+  try {
+    const payload = {
+      provider: nutritionDraft.provider,
+      base_url: nutritionDraft.baseUrl.trim() || undefined,
+      model: nutritionDraft.model.trim() || undefined,
+      allow_remote_api: Boolean(nutritionDraft.allowRemoteApi),
+    }
+    if (nutritionDraft.apiKey.trim()) payload.api_key = nutritionDraft.apiKey.trim()
+    const { data } = await api.post('/nutrition/config', payload, {
+      headers: { 'X-IDM-Confirm': 'update-llm-config' },
+    })
+    if (epoch === dataGeneration) {
+      syncNutritionDraftFromConfig(data)
+      nutritionMessage.value = t.value.llmSavedMsg
+    }
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') {
+      disconnect()
+      connectionMessage.value = t.value.keyError
+    } else if (epoch === dataGeneration) {
+      nutritionMessage.value = t.value.failedOperation
+    }
+  } finally {
+    nutritionSaving.value = false
+  }
+}
+
+async function runBatchNutrition() {
+  if (!connected.value || !api || maintenance.value || nutritionBatchLoading.value) return
+  nutritionBatchLoading.value = true
+  nutritionMessage.value = ''
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.post('/nutrition/analyze_batch', { limit: 8, scope: 'priority', force: false })
+    if (epoch === dataGeneration) {
+      if (Array.isArray(data?.items)) {
+        const byId = new Map(data.items.map(card => [Number(card.item_id), card]))
+        for (const item of records.items) {
+          const hit = byId.get(Number(item.id))
+          if (hit) item.nutrition = hit
+        }
+      }
+      if (nutritionConfig.value && typeof data?.analyzed_total === 'number') {
+        nutritionConfig.value.analyzed_count = data.analyzed_total
+      }
+      nutritionMessage.value = t.value.llmBatchDone
+        .replace('{analyzed}', Number(data?.analyzed ?? 0))
+        .replace('{cached}', Number(data?.cached ?? 0))
+        .replace('{total}', Number(data?.analyzed_total ?? 0))
+    }
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') {
+      disconnect()
+      connectionMessage.value = t.value.keyError
+    } else if (epoch === dataGeneration) {
+      nutritionMessage.value = t.value.failedOperation
+    }
+  } finally {
+    nutritionBatchLoading.value = false
+  }
+}
+
+async function analyzeItemNutrition(itemId, force = false) {
+  if (!connected.value || !api || !itemId || drawerNutritionLoadingId.value) return
+  drawerNutritionLoadingId.value = itemId
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.post(`/nutrition/analyze/${itemId}`, null, {
+      params: force ? { force: true } : undefined,
+    })
+    if (epoch === dataGeneration && data?.nutrition) {
+      const target = records.items.find(it => Number(it.id) === Number(itemId))
+      if (target) target.nutrition = data.nutrition
+      if (nutritionConfig.value && !data.cached) {
+        nutritionConfig.value.analyzed_count = Number(nutritionConfig.value.analyzed_count || 0) + 1
+      }
+    }
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') {
+      disconnect()
+      connectionMessage.value = t.value.keyError
+    }
+  } finally {
+    if (drawerNutritionLoadingId.value === itemId) drawerNutritionLoadingId.value = null
+  }
+}
+
 async function loadPendingPairings() {
   if (!connected.value || maintenance.value || pairingsLoading.value) return
   pairingsLoading.value = true; connectionMessage.value = ''
@@ -1205,7 +1358,7 @@ async function clearRecordFilters() {
 }
 
 function buildItemsParams(append) {
-  const params = { pagination: 'cursor', page_size: 50, include_attention: true }
+  const params = { pagination: 'cursor', page_size: 50, include_attention: true, include_nutrition: true }
   if (append) params.cursor = records.nextCursor
   if (activeFilters.q) params.q = activeFilters.q
   if (activeFilters.source) params.source = activeFilters.source
@@ -1280,7 +1433,11 @@ async function runAnalysis() {
 }
 
 const recordTags = computed(() => [
-  ...new Set(records.items.flatMap(item => Array.isArray(item.tags) ? item.tags.filter(tag => typeof tag === 'string' && tag.trim()) : [])),
+  ...new Set(records.items.flatMap(item => {
+    const base = Array.isArray(item.tags) ? item.tags : []
+    const refined = Array.isArray(item.nutrition?.refined_tags) ? item.nutrition.refined_tags : []
+    return [...base, ...refined].filter(tag => typeof tag === 'string' && tag.trim())
+  })),
 ].slice(0, 20))
 
 let restoreBodyScroll
@@ -1387,6 +1544,7 @@ onMounted(() => {
           connected.value = true; serviceOnline.value = true
           await fetchRecords()
           refreshMetabolism()
+          loadNutritionConfig()
         })
         .catch(() => { probeHealth() })
         .finally(() => { pairing.value = false })

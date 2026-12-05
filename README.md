@@ -53,9 +53,10 @@
 - **历史共鸣回顾**：今天读到一篇新文章，主页会自动从几天前的旧归档里翻出内容呼应的旧文——哪怕一篇是中文博客、一篇是英文文档，也能靠双语向量对上。
 - **顶部搜索幕布**：在任何界面按下 `Ctrl+K`（或 `⌘K`）拉下顶部通栏搜索框，支持精确筛选、BM25 全文匹配、256 维语义相近检索以及 RRF 混合排序，输入满两个字即实时预览结果。
 
-### 5. 随身信息饮食表、净菜过滤与温和控糖提醒
+### 5. 随身信息饮食表、净菜过滤与可选 AI 信息营养师
 - **净菜自动免录 & 标签提纯**：扩展默认跳过搜索引擎结果页、登录结算页与纯推荐流首页，只收录真正打开阅读的内容，并从文章元信息与标题中自动提炼 1–4 枚干净话题标签，告别空荡荡的无标签流水账。
 - **随身饮食表弹窗**：点开浏览器右上角扩展图标，一眼看清当前站点处于「正常收录」「净菜自动跳过」还是「不记录此站」，支持**一键将当前站点加入/移出免记录名单**、**一键直达本地工作台**，以及随时切换「均衡膳食 / 原切深读 / 风味漫游 / 低钠清淡」四档食谱；遇到连续快刷或偏离食谱时，页面右上角只会轻轻浮出一枚节律胶囊提醒，绝不粗暴锁死网页。
+- **可选 AI 信息营养师（本机离线 Ollama / BYOK）**：默认完全关闭；需要更细腻的长文剖析时，可在「偏好设置 → 分析与引擎」一键连接**本机离线 Ollama 模型**（零数据上云）或填入自定义兼容接口密钥，为深读与待续读文章生成结构化「信息营养成分表」（食材成色、情绪盐分、一句话核心精粹与消化建议）。
 
 ---
 
@@ -73,29 +74,29 @@
 
 ## 3 分钟装好跑起来
 
-当前版本面向 **Windows 10 / 11（64 位）+ Chrome 浏览器**，需要本机已安装 **Python 3.12**（若尚未构建过前端静态资源，首次启动还会用到 **Node.js**）。不需要下载几个 G 的机器学习模型，开箱就能跑满全部图表和检索。
+当前版本面向 **Windows 10 / 11（64 位）+ Chrome 浏览器**。不需要下载几个 G 的机器学习模型，开箱就能跑满全部图表和检索。
 
-### 第一步：安装本地运行环境
+### 方式一：双击一键自举启动（推荐）
 
-在项目根目录打开 PowerShell，执行下面三行命令创建隔离环境并安装锁定依赖：
+1. 确保电脑已安装 **Python 3.12**（如果直接下载包含 `runtime\python` 的**免安装便携版压缩包**，连 Python 和 Node.js 都无需安装）；
+2. 直接双击仓库根目录下的 **`Start-IDM-Desktop.bat`**：
+   - 首次运行时会自动创建 `.venv`、按 SHA-256 哈希锁安装最小依赖、校验前端静态资源并完成本机健康自检；
+   - 右下角系统托盘会驻留图标，并自动弹出已完成免密解锁的信息饮食工作台。
+
+### 方式二：命令行手动初始化（适合开发者）
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r requirements/locks/installer.txt
 .\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r requirements/locks/runtime-windows-py312.txt
+.\.venv\Scripts\python.exe scripts/run_desktop.py
 ```
 
-### 第二步：一键启动桌面端
-
-直接双击仓库根目录下的 **`Start-IDM-Desktop.bat`**（或在终端运行 `.\.venv\Scripts\python.exe scripts/run_desktop.py`）：
-- 程序会在右下角系统托盘驻留图标，首次运行若缺少前端产物会自动完成本地构建；
-- 浏览器会自动打开工作台并完成本机免密握手解锁，无需手动复制粘贴长密钥。
-
-### 第三步：挂上 Chrome 扩展
+### 第二步：挂上 Chrome 随身信息饮食表扩展
 
 1. 在 Chrome 地址栏输入 `chrome://extensions/`，打开右上角**开发者模式**；
-2. 点击**加载已解压的扩展程序**，选中项目下的 `chrome-extension` 文件夹；
-3. 点击浏览器工具栏里的扩展图标，发起一键配对并在工作台「偏好设置 → 本机连接」中点一下批准（或填入本地凭证文件里的 `collector_token`），确认排除域名后开启采集即可。
+2. 点击**加载已解压的扩展程序**，选中项目下的 `chrome-extension` 文件夹（也可右键右下角托盘图标 → 点击**「打开浏览器扩展目录」**直接定位）；
+3. 点击浏览器右上角扩展图标，点一下**「一键握手配对本机工作台」**并在弹出的系统确认框点「是」，再点右上角「开启」即可。
 
 ---
 
@@ -151,6 +152,9 @@ npm --prefix chrome-extension run test:e2e
 npm --prefix frontend test
 npm --prefix frontend run build
 npm --prefix frontend run test:e2e
+
+# 4. 构建免安装 Windows 64 位便携发行包（输出至未跟踪的 build/portable/）
+.\.venv\Scripts\python.exe scripts/build_portable_windows.py
 ```
 
 </details>

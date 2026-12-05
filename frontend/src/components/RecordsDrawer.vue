@@ -181,6 +181,21 @@
                     <div class="meta-right">
                       <span v-if="compactTelemetry(item)" class="telemetry-readout">{{ compactTelemetry(item) }}</span>
                       <button
+                        v-if="digestionTier(item) !== 'skim' && (item.nutrition || nutritionEnabled)"
+                        type="button"
+                        class="nutrition-spark-btn"
+                        :class="[
+                          nutritionQualityClass(item.nutrition),
+                          { active: expandedNutritionId === item.id },
+                        ]"
+                        @click.stop="onNutritionButtonClick(item)"
+                        :title="t.nutriCardTitle"
+                        data-testid="nutrition-trigger"
+                      >
+                        <span class="nutri-dot"></span>
+                        <span>{{ nutritionButtonLabel(item) }}</span>
+                      </button>
+                      <button
                         type="button"
                         class="resonance-spark-btn"
                         :class="{ active: expandedResonanceId === item.id }"
@@ -216,11 +231,47 @@
                   <!-- Inline Item Tags -->
                   <div v-if="itemTags(item).length && digestionTier(item) !== 'skim'" class="card-inline-tags">
                     <span
-                      v-for="tg in itemTags(item).slice(0, 4)"
+                      v-for="tg in itemTags(item).slice(0, 5)"
                       :key="tg"
                       class="mini-item-tag"
                       :class="{ matched: selectedTags.includes(tg) }"
                     >#{{ tg }}</span>
+                  </div>
+
+                  <!-- Inline Information Nutrition Facts Label (tabindex=-1 preserves Shift+Tab focus-trap contract) -->
+                  <div
+                    v-if="expandedNutritionId === item.id && item.nutrition"
+                    class="inline-nutrition-card"
+                    data-testid="nutrition-facts-card"
+                    @click.stop
+                  >
+                    <div class="nutri-card-head">
+                      <div class="nutri-title-group">
+                        <strong class="nutri-heading">{{ t.nutriCardTitle }}</strong>
+                        <span class="nutri-exp-pill">{{ t.nutriExpBadge }} · {{ item.nutrition.model }}</span>
+                      </div>
+                      <div class="nutri-head-right">
+                        <span class="nutri-sodium-pill" :class="sodiumToneClass(item.nutrition.sodium_level)">
+                          {{ t.nutriSodiumLabel }} {{ item.nutrition.sodium_level }}/100
+                        </span>
+                        <button
+                          v-if="nutritionEnabled"
+                          type="button"
+                          tabindex="-1"
+                          class="nutri-refresh-btn"
+                          :disabled="nutritionLoadingId === item.id"
+                          @click.stop="$emit('analyze-nutrition', item.id, true)"
+                        >{{ nutritionLoadingId === item.id ? t.nutriTriggerLoading : t.nutriReanalyzeBtn }}</button>
+                      </div>
+                    </div>
+                    <p class="nutri-row">
+                      <span class="nutri-k">{{ t.nutriEssenceLabel }}</span>
+                      <span class="nutri-v">{{ item.nutrition.one_line_essence }}</span>
+                    </p>
+                    <p v-if="item.nutrition.digestion_tip" class="nutri-row">
+                      <span class="nutri-k">{{ t.nutriTipLabel }}</span>
+                      <span class="nutri-v is-tip">{{ item.nutrition.digestion_tip }}</span>
+                    </p>
                   </div>
 
                   <!-- Inline 256-D Resonance Unfold Drawer (placed naturally below title/excerpt; tabindex=-1 preserves focus-trap contract) -->
@@ -296,11 +347,13 @@ const props = defineProps({
   initialLens: { type: String, default: 'all' },
   resonanceMap: { type: Object, default: () => ({}) },
   resonanceLoadingId: { type: [Number, String], default: null },
+  nutritionEnabled: { type: Boolean, default: false },
+  nutritionLoadingId: { type: [Number, String], default: null },
   lang: { type: String, default: 'zh' },
   t: { type: Object, required: true },
 })
 
-const emit = defineEmits(['close', 'load-more', 'find-resonance'])
+const emit = defineEmits(['close', 'load-more', 'find-resonance', 'analyze-nutrition'])
 const dialogRef = ref(null)
 
 const isGalleryWide = ref(false)
@@ -308,6 +361,7 @@ const activeLens = ref('all')
 const selectedTags = ref([])
 const showAllTags = ref(false)
 const expandedResonanceId = ref(null)
+const expandedNutritionId = ref(null)
 const expandedSkims = reactive({})
 
 defineExpose({
@@ -363,9 +417,52 @@ function openExternalUrl(url) {
 }
 
 function itemTags(item) {
-  return Array.isArray(item?.tags)
-    ? item.tags.filter(tag => typeof tag === 'string' && tag.trim())
-    : []
+  const base = Array.isArray(item?.tags) ? item.tags : []
+  const refined = Array.isArray(item?.nutrition?.refined_tags) ? item.nutrition.refined_tags : []
+  const out = []
+  const seen = new Set()
+  for (const raw of [...base, ...refined]) {
+    if (typeof raw !== 'string') continue
+    const clean = raw.trim()
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+  }
+  return out
+}
+
+function nutritionQualityClass(nutrition) {
+  if (!nutrition) return 'is-unanalyzed'
+  if (nutrition.diet_quality === 'whole_food') return 'is-whole'
+  if (nutrition.diet_quality === 'high_sodium') return 'is-sodium'
+  return 'is-snack'
+}
+
+function nutritionButtonLabel(item) {
+  if (props.nutritionLoadingId === item.id) return props.t.nutriTriggerLoading
+  const q = item?.nutrition?.diet_quality
+  if (q === 'whole_food') return props.t.nutriWholeFood
+  if (q === 'high_sodium') return props.t.nutriHighSodium
+  if (q === 'light_snack') return props.t.nutriLightSnack
+  return props.t.nutriTriggerBtn
+}
+
+function sodiumToneClass(level) {
+  const v = Number(level || 0)
+  if (v >= 60) return 'sodium-high'
+  if (v <= 25) return 'sodium-low'
+  return 'sodium-mid'
+}
+
+function onNutritionButtonClick(item) {
+  if (item.nutrition) {
+    expandedNutritionId.value = expandedNutritionId.value === item.id ? null : item.id
+    return
+  }
+  expandedNutritionId.value = item.id
+  emit('analyze-nutrition', item.id, false)
 }
 
 function dwellMsOf(item) {
@@ -1285,10 +1382,131 @@ a.title:hover {
 .tag-more-btn:focus-visible,
 .tag-reset-btn:focus-visible,
 .resonance-spark-btn:focus-visible,
+.nutrition-spark-btn:focus-visible,
 .resonance-hit-btn:focus-visible,
 a.title:focus-visible {
   outline: 2px solid var(--primary-color);
   outline-offset: 2px;
+}
+
+.nutrition-spark-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.69rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.nutrition-spark-btn .nutri-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.nutrition-spark-btn.is-whole {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+  color: #10b981;
+}
+.nutrition-spark-btn.is-snack {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.11);
+  color: #38bdf8;
+}
+.nutrition-spark-btn.is-sodium {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.13);
+  color: #f59e0b;
+}
+.nutrition-spark-btn:hover,
+.nutrition-spark-btn.active {
+  border-color: var(--primary-color);
+  color: var(--text-primary);
+}
+
+.inline-nutrition-card {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary-color) 6%, var(--input-bg));
+  border: 1px dashed var(--hairline-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.nutri-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--hairline);
+}
+.nutri-title-group,
+.nutri-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.nutri-heading {
+  font-size: 0.74rem;
+  color: var(--text-primary);
+}
+.nutri-exp-pill,
+.nutri-sodium-pill {
+  font-size: 0.67rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  color: var(--text-tertiary);
+}
+.nutri-sodium-pill.sodium-low {
+  border-color: rgba(16, 185, 129, 0.38);
+  color: #10b981;
+}
+.nutri-sodium-pill.sodium-high {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #f59e0b;
+}
+.nutri-refresh-btn {
+  border: 1px solid var(--hairline-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font: inherit;
+  font-size: 0.67rem;
+  cursor: pointer;
+}
+.nutri-refresh-btn:hover:not(:disabled) {
+  border-color: var(--primary-color);
+  color: var(--text-primary);
+}
+.nutri-row {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.48;
+  color: var(--text-primary);
+  display: flex;
+  gap: 6px;
+}
+.nutri-k {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  font-weight: 620;
+  color: var(--text-tertiary);
+}
+.nutri-v.is-tip {
+  color: var(--text-secondary);
 }
 
 @media (max-width: 720px) {

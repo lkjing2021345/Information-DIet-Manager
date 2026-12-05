@@ -132,6 +132,51 @@ def open_data_directory() -> None:
         webbrowser.open(folder.as_uri())
 
 
+def open_extension_directory() -> None:
+    ext_dir = PROJECT_ROOT / "chrome-extension"
+    if not ext_dir.is_dir():
+        return
+    if os.name == "nt":
+        os.startfile(str(ext_dir))  # type: ignore[attr-defined]
+    else:
+        webbrowser.open(ext_dir.as_uri())
+
+
+def create_windows_desktop_shortcut() -> bool:
+    if os.name != "nt":
+        return False
+    launcher = PROJECT_ROOT / "Start-IDM-Desktop.bat"
+    if not launcher.is_file():
+        return False
+    system32 = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32"
+    ps_exe = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    if not ps_exe.is_file():
+        return False
+    ps_script = (
+        "$ErrorActionPreference = 'Stop'\n"
+        "$ws = New-Object -ComObject WScript.Shell\n"
+        "$desktop = [Environment]::GetFolderPath('Desktop')\n"
+        "$lnkPath = Join-Path $desktop '信息饮食管家 (IDM).lnk'\n"
+        "$sc = $ws.CreateShortcut($lnkPath)\n"
+        "$sc.TargetPath = $env:IDM_TARGET_BAT\n"
+        "$sc.WorkingDirectory = $env:IDM_WORK_DIR\n"
+        "$sc.Description = 'Information Diet Manager - 像管理日常饮食一样管理每天摄入的信息'\n"
+        "$sc.IconLocation = 'shell32.dll,277'\n"
+        "$sc.Save()\n"
+    )
+    import base64
+
+    encoded = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
+    res = subprocess.run(
+        [str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        capture_output=True,
+        env={**os.environ, "IDM_TARGET_BAT": str(launcher), "IDM_WORK_DIR": str(PROJECT_ROOT)},
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        timeout=15,
+    )
+    return res.returncode == 0
+
+
 def _start_embedded_server(port: int):
     import uvicorn
 
@@ -284,6 +329,16 @@ def _run_headless_self_check(port: int) -> int:
             with urllib.request.urlopen(pulse_req, timeout=5.0) as res:
                 assert json.loads(res.read().decode("utf-8"))["mode"] == "deep_work"
 
+            # 5. Verify optional AI Nutritionist sidecar defaults to disabled offline state
+            nutri_req = urllib.request.Request(
+                f"{origin}/nutrition/config",
+                headers={"Authorization": f"Bearer {admin_token}"},
+                method="GET",
+            )
+            with urllib.request.urlopen(nutri_req, timeout=5.0) as res:
+                nutri_cfg = json.loads(res.read().decode("utf-8"))
+                assert nutri_cfg["provider"] == "disabled" and nutri_cfg["enabled"] is False
+
             print(json.dumps({"desktop_self_check": "passed", "port": actual_port}))
             return 0
         finally:
@@ -328,11 +383,13 @@ def _run_windows_tray_loop(port: int, server) -> None:
     CMD_OPEN_UI = 1001
     CMD_OPEN_DATA = 1002
     CMD_QUIT = 1003
+    CMD_OPEN_EXT = 1004
+    CMD_SHORTCUT = 1005
     DIET_MENU_ITEMS = [
-        (1010, "balanced", "处方模式：均衡代谢 (Balanced)"),
-        (1011, "deep_work", "处方模式：深度攻坚 (Deep Work)"),
-        (1012, "exploration", "处方模式：漫游探索 (Exploration)"),
-        (1013, "detox", "处方模式：睡前降噪 (Calm Detox)"),
+        (1010, "balanced", "食谱模式：均衡膳食 (Balanced)"),
+        (1011, "deep_work", "食谱模式：原切深读 (Whole-Food)"),
+        (1012, "exploration", "食谱模式：风味漫游 (Exploration)"),
+        (1013, "detox", "食谱模式：低钠清淡 (Low-Sodium)"),
     ]
     DIET_CMD_MAP = {cmd_id: mode_key for cmd_id, mode_key, _ in DIET_MENU_ITEMS}
     TIMER_PAIRING = 1
@@ -414,7 +471,9 @@ def _run_windows_tray_loop(port: int, server) -> None:
             flags = MF_STRING | (MF_CHECKED if active_mode == mode_key else 0)
             user32.AppendMenuW(menu, flags, cmd_id, label)
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(menu, MF_STRING, CMD_OPEN_EXT, "打开浏览器扩展目录（用于 Chrome 加载）")
         user32.AppendMenuW(menu, MF_STRING, CMD_OPEN_DATA, "打开本地数据目录")
+        user32.AppendMenuW(menu, MF_STRING, CMD_SHORTCUT, "发送快捷方式到桌面")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "退出本地常驻服务")
         pt = wintypes.POINT()
@@ -434,8 +493,12 @@ def _run_windows_tray_loop(port: int, server) -> None:
             open_desktop_console(port)
         elif cmd in DIET_CMD_MAP:
             set_active_diet_mode(db.DB_PATH, DIET_CMD_MAP[cmd])
+        elif cmd == CMD_OPEN_EXT:
+            open_extension_directory()
         elif cmd == CMD_OPEN_DATA:
             open_data_directory()
+        elif cmd == CMD_SHORTCUT:
+            create_windows_desktop_shortcut()
         elif cmd == CMD_QUIT:
             user32.DestroyWindow(hwnd)
 

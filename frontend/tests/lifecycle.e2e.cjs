@@ -735,6 +735,59 @@ async function run() {
   await page.getByTestId('load-history').click();
   await until(async () => (await page.getByTestId('analysis-history').textContent()).includes('#'), 'analysis history loaded');
 
+  // Verify Optional Sidecar AI Nutritionist (Local Ollama) in real browser + RecordsDrawer Nutrition Facts Card
+  const ollamaStub = http.createServer((req, res) => {
+    if (req.url === '/api/tags') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ models: [{ name: 'qwen2.5:3b' }] }));
+      return;
+    }
+    if (req.url === '/api/chat') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              diet_quality: 'whole_food',
+              sodium_level: 10,
+              category: 'Learning',
+              refined_tags: ['Rust异步', '并发架构'],
+              one_line_essence: '系统梳理了零拷贝与并发调度的关键权衡，论证密度高。',
+              digestion_tip: '适合留出整块时间细读消化。',
+            }),
+          },
+        }));
+      });
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  const ollamaPort = await listen(ollamaStub);
+  try {
+    await page.locator('[data-testid="llm-provider-switch"] button').nth(1).click();
+    await page.getByTestId('llm-base-url').fill(`http://127.0.0.1:${ollamaPort}`);
+    await page.getByTestId('llm-model').fill('qwen2.5:3b');
+    await page.getByTestId('save-llm-config').click();
+    await until(async () => (await page.getByTestId('llm-status-msg').textContent()).includes('已保存'), 'AI nutritionist local Ollama config saved');
+    await page.getByTestId('batch-nutrition').click();
+    await until(async () => (await page.getByTestId('llm-status-msg').textContent()).includes('新生成'), 'AI nutritionist batch enrichment completed');
+    await page.screenshot({ path: path.join(artifacts, 'nutrition-prefs.png') });
+    await hideSettings();
+    await page.getByTestId('records-toggle').click();
+    await drawer.waitFor({ state: 'visible' });
+    await drawer.getByTestId('nutrition-trigger').first().click();
+    await until(async () => (await drawer.getByTestId('nutrition-facts-card').textContent()).includes('系统梳理了零拷贝'), 'Nutrition Facts Card rendered in drawer');
+    await page.screenshot({ path: path.join(artifacts, 'nutrition-drawer.png') });
+    await page.getByTestId('drawer-close').click();
+    await drawer.waitFor({ state: 'hidden' });
+    pass('Optional local Ollama AI Nutritionist enriches records and unfolds Nutrition Facts Card in drawer');
+  } finally {
+    await close(ollamaStub);
+  }
+
   const extOrigin = 'chrome-extension://' + 'a'.repeat(32);
   const verifier = randomBytes(32).toString('base64url');
   const challenge = require('node:crypto').createHash('sha256').update(verifier).digest('hex');

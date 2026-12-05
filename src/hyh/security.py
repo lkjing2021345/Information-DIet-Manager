@@ -33,6 +33,8 @@ BODY_LIMITS = {
     "/pair/claim": 2 * 1024,
     "/desktop/exchange": 1024,
     "/diet/mode": 1024,
+    "/nutrition/config": 4 * 1024,
+    "/nutrition/analyze_batch": 2 * 1024,
 }
 COLLECTOR_ROUTES = frozenset({
     ("/collect", "POST"),
