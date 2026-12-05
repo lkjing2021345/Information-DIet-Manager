@@ -26,16 +26,11 @@ export const MESSAGES = {
   zh: {
     brandSubtitle: '本地认知与阅读节律记录',
     spotlightTrigger: '搜索',
-    spotlightTitle: '搜索本地归档与快捷指令',
-    spotlightHint: '输入关键词、精确片段或跨语言概念，按回车检索',
-    quickActionsTitle: '快捷指令',
+    spotlightTitle: '搜索本地归档',
+    spotlightDisconnectedNote: '连接本机服务后，即可在此检索归档标题、正文摘要与相近主题页面。',
+    spotlightEmptyArchiveNote: '暂无归档页面，通过扩展采集或导入记录后即可在此检索。',
+    recentPagesTitle: '最近收录',
     searchResultsTitle: '检索结果',
-    cmdUnlockSession: '解锁本机服务会话',
-    cmdRunAnalysis: '运行认知快照分析',
-    cmdOpenDrawer: '查看已保存阅读足迹',
-    cmdOpenPrefs: '打开偏好与数据管理',
-    cmdReindex: '同步 256 维语义向量',
-    requiresUnlockNote: '需解锁',
 
     prefTitle: '偏好设置',
     prefTabs: {
@@ -269,16 +264,11 @@ export const MESSAGES = {
   en: {
     brandSubtitle: 'Local reading archive & attention rhythm',
     spotlightTrigger: 'Search',
-    spotlightTitle: 'Search local archive & quick links',
-    spotlightHint: 'Type keywords, exact phrases, or cross-lingual concepts and press Return',
-    quickActionsTitle: 'Quick Links',
+    spotlightTitle: 'Search local archive',
+    spotlightDisconnectedNote: 'Connect your local service to search archived titles, excerpts, and related pages.',
+    spotlightEmptyArchiveNote: 'No archived pages yet. Capture via extension or import records to search here.',
+    recentPagesTitle: 'Recent Archive',
     searchResultsTitle: 'Search Results',
-    cmdUnlockSession: 'Unlock local service session',
-    cmdRunAnalysis: 'Generate snapshot statistics',
-    cmdOpenDrawer: 'Open reading trace drawer',
-    cmdOpenPrefs: 'Open preferences & data vault',
-    cmdReindex: 'Rebuild 256-d semantic vectors',
-    requiresUnlockNote: 'Locked',
 
     prefTitle: 'Preferences',
     prefTabs: {

@@ -256,11 +256,6 @@
       @clear-filter="clearRecordFilters"
       @select-record="val => { deleteRecordId = val }"
       @find-similar="loadSimilarRecords"
-      @quick-run-analysis="runAnalysis"
-      @quick-open-drawer="openRecords"
-      @quick-open-prefs="showSettings = true"
-      @quick-unlock="activePrefTab = 'connection'; showSettings = true"
-      @quick-reindex="reindexEmbeddings"
     />
 
     <!-- Segmented System Preferences & Data Vault Sheet -->
@@ -1104,8 +1099,7 @@ onUnmounted(() => {
   transition: filter 0.3s var(--spring-out), opacity 0.3s var(--spring-out);
 }
 .spatial-stage.is-curtain-blurred {
-  filter: blur(18px) saturate(135%);
-  opacity: 0.72;
+  filter: blur(9px) saturate(110%);
   pointer-events: none;
   user-select: none;
 }

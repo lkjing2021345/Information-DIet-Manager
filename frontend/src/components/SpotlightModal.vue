@@ -157,9 +157,12 @@
             </div>
           </div>
 
-          <!-- Layer 3: Staggered Frameless Apple Quick-Link Columns & Search Hits -->
+          <!-- Layer 3: Pure Archive Search Results, Recent Saved Pages & Semantic Discovery -->
           <div class="curtain-columns-area">
-            <!-- Ranked Hybrid / Semantic Search Hits (Unfurls cleanly when queried) -->
+            <p v-if="!connected" class="curtain-quiet-status">{{ t.spotlightDisconnectedNote }}</p>
+            <p v-else-if="!items.length && !rankedData" class="curtain-quiet-status">{{ t.spotlightEmptyArchiveNote }}</p>
+
+            <!-- Ranked Hybrid / Semantic Search Hits -->
             <div v-if="rankedData" class="curtain-list-block results-block">
               <h4 class="curtain-eyebrow">{{ t.searchResultsTitle }}</h4>
               <ul class="apple-arrow-list" data-testid="ranked-search-results">
@@ -192,73 +195,44 @@
               </ul>
             </div>
 
-            <div class="curtain-dual-columns" :class="{ 'has-secondary': connected && items.length > 0 }">
-              <!-- Column A: Apple Quick Links (クイックリンク exact editorial pattern) -->
+            <!-- Dual Pure-Archive Columns (Recent Saved Pages + Related Topic Discovery) -->
+            <div v-if="connected && items.length" class="curtain-dual-columns has-secondary">
+              <!-- Column A: Recent Saved Archive Pages (click arrow row to fill or open) -->
               <div class="curtain-list-block">
-                <h4 class="curtain-eyebrow">{{ t.quickActionsTitle }}</h4>
+                <h4 class="curtain-eyebrow">{{ t.recentPagesTitle }}</h4>
                 <ul class="apple-arrow-list">
-                  <li v-if="!connected" class="arrow-list-item" style="--stagger: 20ms">
-                    <button
-                      type="button"
-                      class="arrow-row-btn is-accent"
-                      @click="$emit('quick-unlock'); $emit('close')"
+                  <li
+                    v-for="(item, idx) in recentPreviewItems"
+                    :key="item.id"
+                    class="arrow-list-item"
+                    :style="{ '--stagger': `${(idx + 1) * 24}ms` }"
+                  >
+                    <a
+                      v-if="safeUrl(item.url)"
+                      :href="safeUrl(item.url)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="arrow-row-link"
                     >
                       <span class="arrow-glyph" aria-hidden="true">→</span>
-                      <span class="arrow-row-title">{{ t.cmdUnlockSession }}</span>
-                    </button>
-                  </li>
-
-                  <li class="arrow-list-item" style="--stagger: 45ms">
+                      <span class="arrow-row-title">{{ item.title || t.untitled }}</span>
+                      <span class="arrow-row-meta">{{ hostnameOf(item.url) }}</span>
+                    </a>
                     <button
-                      type="button"
-                      class="arrow-row-btn"
-                      :disabled="!connected || maintenance"
-                      @click="$emit('quick-run-analysis'); $emit('close')"
-                    >
-                      <span class="arrow-glyph" aria-hidden="true">→</span>
-                      <span class="arrow-row-title">{{ t.cmdRunAnalysis }}</span>
-                    </button>
-                  </li>
-
-                  <li class="arrow-list-item" style="--stagger: 70ms">
-                    <button
+                      v-else
                       type="button"
                       class="arrow-row-btn"
-                      :disabled="!connected || maintenance"
-                      @click="$emit('quick-open-drawer'); $emit('close')"
+                      @click="$emit('update-query', item.title || ''); $emit('apply-filter')"
                     >
                       <span class="arrow-glyph" aria-hidden="true">→</span>
-                      <span class="arrow-row-title">{{ t.cmdOpenDrawer }}</span>
-                    </button>
-                  </li>
-
-                  <li class="arrow-list-item" style="--stagger: 95ms">
-                    <button
-                      type="button"
-                      class="arrow-row-btn"
-                      @click="$emit('quick-open-prefs'); $emit('close')"
-                    >
-                      <span class="arrow-glyph" aria-hidden="true">→</span>
-                      <span class="arrow-row-title">{{ t.cmdOpenPrefs }}</span>
-                    </button>
-                  </li>
-
-                  <li class="arrow-list-item" style="--stagger: 120ms">
-                    <button
-                      type="button"
-                      class="arrow-row-btn"
-                      :disabled="!connected || maintenance"
-                      @click="$emit('quick-reindex'); $emit('close')"
-                    >
-                      <span class="arrow-glyph" aria-hidden="true">→</span>
-                      <span class="arrow-row-title">{{ t.cmdReindex }}</span>
+                      <span class="arrow-row-title">{{ item.title || t.untitled }}</span>
                     </button>
                   </li>
                 </ul>
               </div>
 
-              <!-- Column B: Minimalist 256-D Related Archive Discovery (when connected with items) -->
-              <div v-if="connected && items.length" class="curtain-list-block">
+              <!-- Column B: Minimalist 256-D Related Archive Discovery -->
+              <div class="curtain-list-block">
                 <h4 class="curtain-eyebrow">{{ t.similarSectionTitle }}</h4>
                 <div class="curtain-similar-bar">
                   <select
@@ -354,15 +328,12 @@ defineEmits([
   'clear-filter',
   'select-record',
   'find-similar',
-  'quick-run-analysis',
-  'quick-open-drawer',
-  'quick-open-prefs',
-  'quick-unlock',
-  'quick-reindex',
 ])
 
 const queryInputRef = ref(null)
 const dialogRef = ref(null)
+
+const recentPreviewItems = computed(() => (props.items || []).slice(0, 5))
 
 const sourceOptions = computed(() => [
   { val: '', label: props.t.allSources },
@@ -396,10 +367,8 @@ watch(
   position: fixed;
   inset: 0;
   z-index: 1100;
-  /* Soft tinted veil over the Gaussian-blurred .spatial-stage below */
-  background: rgba(4, 7, 15, 0.28);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  /* Crystal-clear high-transparency click-away zone (single 9px lens blur lives on .spatial-stage) */
+  background: rgba(2, 6, 16, 0.16);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -407,7 +376,7 @@ watch(
 }
 
 .curtain-backdrop.is-light {
-  background: rgba(244, 246, 250, 0.34);
+  background: rgba(15, 23, 42, 0.05);
 }
 
 /* Full-Bleed Edge-to-Edge Top Curtain (100vw, pure opaque surface prevents any ghost bleed) */
@@ -673,11 +642,18 @@ watch(
 
 /* Layer 3: Frameless Staggered Apple Quick-Link Columns */
 .curtain-columns-area {
-  margin-top: 34px;
+  margin-top: 26px;
   padding-left: 37px;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 26px;
+}
+
+.curtain-quiet-status {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--curtain-muted);
+  line-height: 1.5;
 }
 
 .curtain-dual-columns {
