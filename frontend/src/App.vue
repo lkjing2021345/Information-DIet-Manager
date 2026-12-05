@@ -14,8 +14,8 @@
     />
 
     <div class="spatial-stage">
-      <!-- Floating Spatial Glass Navigation Bar -->
-      <header class="spatial-topbar tech-header liquid-glass" :inert="drawerOpen">
+      <!-- Architectural Navigation Bar (open hairline, zero extra card chrome) -->
+      <header class="spatial-topbar tech-header" :inert="drawerOpen">
         <div class="brand-cluster">
           <div class="prism-emblem" :style="{ '--emblem-accent': settings.themeColor }">
             <span class="prism-core"></span>
@@ -58,7 +58,7 @@
             aria-controls="ui-settings"
             data-testid="settings-toggle"
           >
-            <svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" stroke-width="1.9" fill="none">
+            <svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" stroke-width="1.8" fill="none">
               <circle cx="12" cy="12" r="3"></circle>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
             </svg>
@@ -66,7 +66,7 @@
         </div>
       </header>
 
-      <!-- Hero Command & Rhythm Strip -->
+      <!-- Unified Observatory Hero Stage -->
       <section
         class="hero-bento summary-card liquid-glass spotlight-card"
         :inert="drawerOpen"
@@ -76,18 +76,23 @@
           <div class="hero-headline-group">
             <div class="eyebrow-row">
               <span class="exp-pill">{{ t.experimental }}</span>
-              <span class="eyebrow-label">{{ t.report }} · {{ categoryLabel(category) }}</span>
+              <span class="eyebrow-label">{{ t.report }}</span>
+              <span class="archive-count-inline">
+                <strong data-testid="saved-total">{{ records.total ?? '—' }}</strong>
+                <span>{{ hasActiveFilters ? t.filteredPages : t.savedPages }}</span>
+              </span>
               <button
                 v-if="category !== 'global'"
                 type="button"
                 class="reset-cat-chip"
                 @click="category = 'global'"
-              >← {{ t.returnGlobal }}</button>
+              >{{ categoryLabel(category) }} ×</button>
             </div>
-            <div class="hero-kpi-line">
-              <strong class="hero-kpi" data-testid="saved-total">{{ records.total ?? '—' }}</strong>
-              <span class="hero-kpi-unit">{{ hasActiveFilters ? t.filteredPages : t.savedPages }}</span>
-            </div>
+            <p class="status-primary" role="status" aria-live="polite" data-testid="analysis-status">
+              <span v-if="!connected">{{ t.connectHint }} </span>
+              <span>{{ analysisHeadline }}</span>
+              <span v-show="showProvenance" class="provenance-inline">{{ analysisCoverageDetail ? ' ' + analysisCoverageDetail : '' }}</span>
+            </p>
           </div>
 
           <div class="hero-actions">
@@ -114,7 +119,7 @@
               :disabled="!connected || maintenance"
               data-testid="records-toggle"
             >
-              <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
+              <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.9" fill="none">
                 <path d="M4 6h16M4 12h16M4 18h11"></path>
               </svg>
               <span>{{ t.traceBtn }}</span>
@@ -128,35 +133,26 @@
               :aria-expanded="showProvenance"
               data-testid="provenance-toggle"
             >
-              <span>ⓘ {{ t.provenanceBtn }}</span>
+              <span>{{ t.provenanceBtn }}</span>
             </button>
           </div>
         </div>
 
-        <!-- Concise 1-line live summary; verbose statistical provenance tucked into progressive disclosure -->
-        <div class="hero-status-bar">
-          <p class="status-primary" role="status" aria-live="polite" data-testid="analysis-status">
-            <span v-if="!connected">{{ t.connectHint }} </span>
-            <span>{{ analysisHeadline }}</span>
-            <span v-show="showProvenance" class="provenance-inline">{{ analysisCoverageDetail ? ' ' + analysisCoverageDetail : '' }}</span>
-          </p>
-          <span v-if="recordsUpdatedAt" class="snapshot-micro" data-testid="records-status">
-            {{ t.updated }} {{ formatTime(records.snapshotAt) }} · {{ recordsRefreshed ? t.recordsRefreshed : t.snapshotHint }}<span v-if="recordsError"> · {{ t.stale }}</span>
-          </span>
-        </div>
-
         <p v-if="recordsError" class="inline-error" role="alert">{{ t.recordsError }}</p>
 
-        <div v-if="hasActiveFilters || analysis.status === 'ready'" class="telemetry-strip" data-testid="analysis-telemetry">
+        <div v-if="recordsUpdatedAt || hasActiveFilters || analysis.status === 'ready'" class="telemetry-strip" data-testid="analysis-telemetry">
           <span v-if="hasActiveFilters" class="telemetry-chip accent-chip" data-testid="active-filter-strip">
             {{ t.activeFilterBadge }}: {{ activeFilterSummary }}
           </span>
           <template v-if="analysis.status === 'ready'">
-            <span class="telemetry-chip">{{ analysis.dateTimezone }} · {{ analysis.cached ? t.cachedHitBadge : t.freshComputeBadge }}</span>
-            <span v-if="peakHourLabel" class="telemetry-chip">{{ t.peakHour }}: {{ peakHourLabel }}</span>
-            <span v-if="highSimilarityCount !== null" class="telemetry-chip">{{ t.highSimPairs }}: {{ highSimilarityCount }}</span>
+            <span class="telemetry-chip">{{ analysis.dateTimezone }}（{{ analysis.cached ? t.cachedHitBadge : t.freshComputeBadge }}）</span>
+            <span v-if="peakHourLabel" class="telemetry-chip">{{ t.peakHour }} {{ peakHourLabel }}</span>
+            <span v-if="highSimilarityCount !== null" class="telemetry-chip">{{ t.highSimPairs }} {{ highSimilarityCount }}</span>
             <span v-if="sentimentMixLabel" class="telemetry-chip">{{ sentimentMixLabel }}</span>
           </template>
+          <span v-if="recordsUpdatedAt" class="snapshot-micro" data-testid="records-status">
+            {{ t.updated }} {{ formatTime(records.snapshotAt) }} · {{ recordsRefreshed ? t.recordsRefreshed : t.snapshotHint }}<span v-if="recordsError"> · {{ t.stale }}</span>
+          </span>
         </div>
 
         <!-- Progressive Disclosure Provenance Drawer -->
@@ -173,22 +169,20 @@
             {{ t.coverage.replace('{n}', analysis.window.processed_count).replace('{total}', analysis.window.available_count) }}
           </p>
         </div>
+
+        <!-- Integrated Chronograph Dial, 24h Equalizer, Prescription Modes & Serendipity -->
+        <CognitiveMetabolismStudio
+          :metabolism="metabolismData"
+          :active-diet-mode="settings.dietMode"
+          :lang="lang"
+          :t="t"
+          @select-diet-mode="selectDietMode"
+          @open-breathe="showBreathe = true"
+          @inspect-item="openRecords"
+        />
       </section>
 
-      <!-- Cognitive Metabolism Rings, 24h Circadian Spectrum, Diet Modes & Serendipity -->
-      <CognitiveMetabolismStudio
-        :inert="drawerOpen"
-        :metabolism="metabolismData"
-        :active-diet-mode="settings.dietMode"
-        :lang="lang"
-        :t="t"
-        @select-diet-mode="selectDietMode"
-        @open-breathe="showBreathe = true"
-        @inspect-item="openRecords"
-        @card-pointer="onCardPointerMove"
-      />
-
-      <!-- Asymmetric 12-Column Apple Bento Analytics Grid -->
+      <!-- Asymmetric 12-Column Analytics Grid -->
       <main class="bento-grid dashboard-grid" :inert="drawerOpen" :aria-label="t.charts">
         <article class="bento-card tech-card liquid-glass spotlight-card interactive-card bento-span-5" @mousemove="onCardPointerMove">
           <div class="bento-card-head card-header">
@@ -196,7 +190,7 @@
               <h2 :title="t.categoriesHint">{{ t.categories }}</h2>
               <p class="card-subtitle">{{ t.categoriesSub }}</p>
             </div>
-            <span class="card-pill">{{ categoryLabel(category) }}</span>
+            <span v-if="category !== 'global'" class="card-pill accent-pill">{{ categoryLabel(category) }}</span>
           </div>
           <div ref="pieRef" class="chart-container" role="img" :aria-label="t.categories"></div>
         </article>
@@ -204,11 +198,11 @@
         <article class="bento-card tech-card liquid-glass spotlight-card bento-span-7" @mousemove="onCardPointerMove">
           <div class="bento-card-head card-header">
             <div>
-              <h2 :title="t.graphHint">{{ categoryLabel(category) }} · {{ t.graph }}</h2>
+              <h2 :title="t.graphHint">{{ category === 'global' ? t.graph : `${categoryLabel(category)} · ${t.graph}` }}</h2>
               <p class="card-subtitle">{{ t.graphHint }}</p>
             </div>
             <span class="card-pill" data-testid="constellation-badge">
-              {{ isLiveConstellation ? `${t.constellationLiveBadge} · ${metabolismData.constellation.nodeCount}` : t.constellationFallbackBadge }}
+              {{ isLiveConstellation ? `${t.constellationLiveBadge} (${metabolismData.constellation.nodeCount})` : t.constellationFallbackBadge }}
             </span>
           </div>
           <div ref="graphRef" class="chart-container" role="img" :aria-label="t.graphHint"></div>
@@ -217,7 +211,7 @@
         <article class="bento-card tech-card liquid-glass spotlight-card bento-span-6" @mousemove="onCardPointerMove">
           <div class="bento-card-head card-header">
             <div>
-              <h2 :title="t.repetitionHint">{{ categoryLabel(category) }} · {{ t.repetition }}</h2>
+              <h2 :title="t.repetitionHint">{{ category === 'global' ? t.repetition : `${categoryLabel(category)} · ${t.repetition}` }}</h2>
               <p class="card-subtitle">{{ t.repetitionSub }}</p>
             </div>
           </div>
@@ -227,7 +221,7 @@
         <article class="bento-card tech-card liquid-glass spotlight-card bento-span-6" @mousemove="onCardPointerMove">
           <div class="bento-card-head card-header">
             <div>
-              <h2 :title="t.sentimentHint">{{ categoryLabel(category) }} · {{ t.sentiment }}</h2>
+              <h2 :title="t.sentimentHint">{{ category === 'global' ? t.sentiment : `${categoryLabel(category)} · ${t.sentiment}` }}</h2>
               <p class="card-subtitle">{{ t.sentimentSub }}</p>
             </div>
           </div>
@@ -428,9 +422,14 @@ const isLiveConstellation = computed(() => (
   && category.value === 'global'
   && Number(metabolismData.value?.constellation?.nodeCount || 0) >= 3
 ))
+const resolvedFontStack = computed(() => {
+  const raw = settings.fontFamily || DEFAULT_FONT
+  if (/Microsoft YaHei|PingFang SC|Songti SC/i.test(raw)) return raw
+  return raw.replace(/,\s*(sans-serif|monospace|serif)\s*$/i, ", 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', $1")
+})
 const customStyles = computed(() => ({
   '--primary-color': settings.themeColor,
-  '--font-family': settings.fontFamily,
+  '--font-family': resolvedFontStack.value,
 }))
 
 const toggleTheme = () => { settings.isLightMode = !settings.isLightMode }
@@ -1092,62 +1091,63 @@ onUnmounted(() => {
 .spatial-stage {
   position: relative;
   z-index: 2;
-  max-width: 1380px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: 20px 28px 44px;
+  padding: 8px 28px 48px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 22px;
 }
 
-/* Top Spatial Navigation Bar */
+/* Open Architectural Navigation Bar (no box-in-box pill container) */
 .spatial-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 20px;
-  border-radius: 999px;
+  padding: 16px 2px 14px;
+  border-bottom: 1px solid var(--hairline);
 }
 
 .brand-cluster {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
 }
 
 .prism-emblem {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--emblem-accent) 42%, transparent), rgba(129, 140, 248, 0.25));
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--emblem-accent) 34%, transparent), rgba(129, 140, 248, 0.2));
+  border: 1px solid color-mix(in srgb, var(--emblem-accent) 45%, var(--hairline-strong));
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35), 0 6px 18px -4px color-mix(in srgb, var(--emblem-accent) 50%, transparent);
 }
 .prism-core {
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--emblem-accent);
-  box-shadow: 0 0 12px var(--emblem-accent);
+  box-shadow: 0 0 10px var(--emblem-accent);
 }
 
 .brand-titles {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .spatial-title {
   margin: 0;
-  font-size: 1.08rem;
-  font-weight: 680;
-  letter-spacing: -0.025em;
+  font-size: 1.06rem;
+  font-weight: 660;
+  letter-spacing: -0.022em;
   color: var(--text-primary);
 }
 .brand-sub {
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   color: var(--text-tertiary);
 }
 
@@ -1161,52 +1161,48 @@ onUnmounted(() => {
   padding-right: 10px;
 }
 .filter-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--primary-color);
-  box-shadow: 0 0 8px var(--primary-color);
 }
 
 .connection-capsule {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 13px;
+  padding: 6px 12px;
   border-radius: 999px;
-  font-size: 0.79rem;
-  font-weight: 560;
-  background: var(--glass-bg-subtle);
-  border: 1px solid var(--hairline);
+  font-size: 0.78rem;
+  font-weight: 540;
   color: var(--text-tertiary);
 }
 .connection-capsule.is-live {
-  color: var(--text-primary);
-  border-color: rgba(52, 211, 153, 0.35);
+  color: var(--text-secondary);
 }
 .live-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: #94a3b8;
+  background: #64748b;
 }
 .connection-capsule.is-live .live-dot {
-  background: #34d399;
-  box-shadow: 0 0 10px rgba(52, 211, 153, 0.8);
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.75);
 }
 
 .icon-pill-btn {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   padding: 0;
 }
 
-/* Hero Bento Strip */
+/* Unified Monumental Observatory Hero Stage */
 .hero-bento {
-  padding: 24px 28px;
+  padding: 26px 30px 28px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .hero-top-row {
@@ -1220,69 +1216,66 @@ onUnmounted(() => {
 .hero-headline-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  max-width: 72ch;
 }
 
 .eyebrow-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 .exp-pill {
-  font-size: 0.7rem;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 2px 8px;
+  font-size: 0.73rem;
+  font-weight: 580;
+  padding: 2px 9px;
   border-radius: 999px;
   color: var(--primary-color);
-  background: color-mix(in srgb, var(--primary-color) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--primary-color) 34%, transparent);
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 30%, transparent);
 }
 .eyebrow-label {
-  font-size: 0.82rem;
-  font-weight: 580;
-  color: var(--text-secondary);
+  font-size: 0.96rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+.archive-count-inline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding-left: 10px;
+  border-left: 1px solid var(--hairline-strong);
+  font-size: 0.84rem;
+  color: var(--text-tertiary);
+}
+.archive-count-inline strong {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--text-primary);
 }
 .reset-cat-chip {
   font: inherit;
-  font-size: 0.75rem;
-  padding: 2px 9px;
+  font-size: 0.76rem;
+  padding: 2px 10px;
   border-radius: 999px;
-  border: 1px solid var(--hairline);
-  background: var(--glass-bg-subtle);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 42%, transparent);
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
   color: var(--primary-color);
   cursor: pointer;
-}
-
-.hero-kpi-line {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.hero-kpi {
-  font-size: 2.35rem;
-  font-weight: 720;
-  letter-spacing: -0.04em;
-  line-height: 1.08;
-  color: var(--text-primary);
-}
-.hero-kpi-unit {
-  font-size: 0.94rem;
-  color: var(--text-secondary);
 }
 
 .hero-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   flex-wrap: wrap;
 }
 
 .provenance-btn.active {
   border-color: var(--primary-color);
-  color: var(--primary-color);
+  color: var(--text-primary);
 }
 
 .spin-anim {
@@ -1292,38 +1285,33 @@ onUnmounted(() => {
   to { transform: rotate(360deg); }
 }
 
-.hero-status-bar {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
 .status-primary {
   margin: 0;
-  font-size: 0.87rem;
+  font-size: 0.86rem;
   color: var(--text-secondary);
   line-height: 1.55;
 }
 .snapshot-micro {
-  font-size: 0.76rem;
+  margin-left: auto;
+  font-size: 0.75rem;
   color: var(--text-tertiary);
 }
 .inline-error {
   margin: 0;
   font-size: 0.82rem;
-  color: #fb7185;
+  color: #f43f5e;
 }
 
 .telemetry-strip {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 .telemetry-chip {
   font-size: 0.76rem;
-  font-weight: 550;
-  padding: 3px 11px;
+  font-weight: 530;
+  padding: 3px 10px;
   border-radius: 999px;
   background: var(--glass-bg-subtle);
   border: 1px solid var(--hairline);
@@ -1331,14 +1319,14 @@ onUnmounted(() => {
 }
 .accent-chip {
   color: var(--primary-color);
-  border-color: color-mix(in srgb, var(--primary-color) 38%, var(--hairline));
+  border-color: color-mix(in srgb, var(--primary-color) 35%, var(--hairline));
 }
 
 .provenance-drawer {
-  padding: 12px 16px;
-  border-radius: 14px;
+  padding: 12px 15px;
+  border-left: 2px solid var(--primary-color);
   background: var(--glass-bg-subtle);
-  border: 1px solid var(--hairline);
+  border-radius: 0 10px 10px 0;
   font-size: 0.79rem;
   color: var(--text-tertiary);
   display: flex;
@@ -1347,14 +1335,14 @@ onUnmounted(() => {
 }
 .provenance-drawer p {
   margin: 0;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
-/* Asymmetric 12-Column Apple Bento Grid */
+/* Asymmetric 12-Column Analytics Grid */
 .bento-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 20px;
+  gap: 18px;
 }
 .bento-span-5 {
   grid-column: span 5;
@@ -1367,7 +1355,7 @@ onUnmounted(() => {
 }
 
 .bento-card {
-  padding: 20px 22px;
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1381,12 +1369,12 @@ onUnmounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 .bento-card-head h2 {
   margin: 0;
-  font-size: 0.98rem;
-  font-weight: 650;
+  font-size: 0.96rem;
+  font-weight: 630;
   letter-spacing: -0.015em;
   color: var(--text-primary);
 }
@@ -1404,18 +1392,21 @@ onUnmounted(() => {
   color: var(--text-tertiary);
   white-space: nowrap;
 }
+.accent-pill {
+  color: var(--primary-color);
+  border-color: color-mix(in srgb, var(--primary-color) 36%, transparent);
+}
 
 .chart-container {
   width: 100%;
-  height: 310px;
+  height: 300px;
 }
 
 @media (max-width: 960px) {
   .spatial-stage {
-    padding: 14px 16px 32px;
+    padding: 8px 16px 32px;
   }
   .spatial-topbar {
-    border-radius: 20px;
     flex-wrap: wrap;
   }
   .bento-span-5,

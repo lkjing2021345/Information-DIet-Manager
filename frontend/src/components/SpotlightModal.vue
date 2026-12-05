@@ -30,7 +30,7 @@
             data-testid="records-query"
           />
           <button type="button" class="glass-pill-btn close-pill" @click="$emit('close')" data-testid="spotlight-close">
-            <span class="kbd-hint">ESC</span>
+            <span class="kbd-hint">Esc</span>
           </button>
         </div>
 
@@ -104,16 +104,14 @@
                   <span class="hit-url">{{ hostnameOf(hit.url) }}</span>
                 </div>
                 <span class="hit-badge">
-                  {{ hit.search_meta?.match_type || rankedData.mode }} · {{ hit.search_meta?.score?.toFixed?.(3) ?? '—' }}
+                  {{ hit.search_meta?.match_type || rankedData.mode }} {{ hit.search_meta?.score?.toFixed?.(3) ?? '—' }}
                 </span>
               </li>
             </ul>
           </div>
 
           <div v-if="connected && items.length" class="spotlight-section">
-            <div class="section-label-row">
-              <span class="section-eyebrow">{{ t.similarSectionTitle }}</span>
-            </div>
+            <span class="section-heading">{{ t.similarSectionTitle }}</span>
             <div class="similar-picker-row">
               <select
                 class="glass-select"
@@ -125,7 +123,7 @@
               >
                 <option value="">{{ t.chooseRecord }}</option>
                 <option v-for="item in items" :key="item.id" :value="String(item.id)">
-                  {{ item.id }} · {{ item.title || t.untitled }}
+                  #{{ item.id }} {{ item.title || t.untitled }}
                 </option>
               </select>
               <button
@@ -157,7 +155,7 @@
           </div>
 
           <div class="spotlight-section">
-            <span class="section-eyebrow">{{ t.quickActionsTitle }}</span>
+            <span class="section-heading">{{ t.quickActionsTitle }}</span>
             <div class="quick-actions-grid">
               <button
                 type="button"
@@ -165,7 +163,8 @@
                 :disabled="!connected || maintenance"
                 @click="$emit('quick-run-analysis'); $emit('close')"
               >
-                <span>⚡ {{ t.cmdRunAnalysis }}</span>
+                <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" fill="none"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                <span>{{ t.cmdRunAnalysis }}</span>
               </button>
               <button
                 type="button"
@@ -173,14 +172,16 @@
                 :disabled="!connected || maintenance"
                 @click="$emit('quick-open-drawer'); $emit('close')"
               >
-                <span>📑 {{ t.cmdOpenDrawer }}</span>
+                <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M4 6h16M4 12h16M4 18h11"></path></svg>
+                <span>{{ t.cmdOpenDrawer }}</span>
               </button>
               <button
                 type="button"
                 class="quick-action-card"
                 @click="$emit('quick-open-prefs'); $emit('close')"
               >
-                <span>⚙️ {{ t.cmdOpenPrefs }}</span>
+                <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" fill="none"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3"></path></svg>
+                <span>{{ t.cmdOpenPrefs }}</span>
               </button>
               <button
                 type="button"
@@ -188,7 +189,8 @@
                 :disabled="!connected || maintenance"
                 @click="$emit('quick-reindex'); $emit('close')"
               >
-                <span>🧬 {{ t.cmdReindex }}</span>
+                <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" fill="none"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M8.6 8.6l6.8 6.8"></path></svg>
+                <span>{{ t.cmdReindex }}</span>
               </button>
             </div>
           </div>
@@ -258,19 +260,20 @@ watch(
   position: fixed;
   inset: 0;
   z-index: 1100;
-  background: rgba(3, 6, 15, 0.52);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: var(--backdrop-scrim);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: min(11vh, 88px) 16px 24px;
+  padding: min(11vh, 84px) 16px 24px;
 }
 
 .spotlight-sheet {
-  width: min(680px, 94vw);
+  width: min(670px, 94vw);
   max-height: 78dvh;
   background: var(--glass-bg-elevated);
+  box-shadow: var(--glass-inner-bevel), var(--glass-shadow);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -280,7 +283,7 @@ watch(
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 20px;
+  padding: 15px 20px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -296,7 +299,7 @@ watch(
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: 1.04rem;
+  font-size: 1rem;
   outline: none;
 }
 .spotlight-input::placeholder {
@@ -352,12 +355,10 @@ watch(
   gap: 8px;
 }
 
-.section-eyebrow {
-  font-size: 0.74rem;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
+.section-heading {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .similar-picker-row {
@@ -382,8 +383,8 @@ watch(
   justify-content: space-between;
   gap: 12px;
   padding: 9px 12px;
-  border-radius: 12px;
-  background: var(--glass-bg-subtle);
+  border-radius: 10px;
+  background: var(--input-bg);
   border: 1px solid var(--hairline);
 }
 
@@ -413,13 +414,13 @@ watch(
 }
 
 .hit-badge {
-  font-size: 0.73rem;
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  padding: 2px 8px;
+  font-size: 0.74rem;
+  font-weight: 580;
+  padding: 2px 9px;
   border-radius: 999px;
   color: var(--primary-color);
   background: color-mix(in srgb, var(--primary-color) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--primary-color) 32%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 30%, transparent);
   white-space: nowrap;
 }
 
@@ -436,27 +437,32 @@ watch(
 }
 
 .quick-action-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   text-align: left;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid var(--hairline);
-  background: var(--glass-bg-subtle);
+  background: var(--input-bg);
   color: var(--text-secondary);
   font: inherit;
   font-size: 0.83rem;
   cursor: pointer;
-  transition: all 0.22s var(--spring-out);
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+.quick-action-card svg {
+  color: var(--primary-color);
+  flex-shrink: 0;
 }
 .quick-action-card:hover:not(:disabled) {
   color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--primary-color) 45%, var(--hairline));
-  background: color-mix(in srgb, var(--primary-color) 10%, var(--glass-bg-subtle));
-  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--primary-color) 42%, var(--hairline));
 }
 
 .spotlight-fade-enter-active,
 .spotlight-fade-leave-active {
-  transition: opacity 0.26s var(--spring-out);
+  transition: opacity 0.22s var(--spring-out);
 }
 .spotlight-fade-enter-from,
 .spotlight-fade-leave-to {

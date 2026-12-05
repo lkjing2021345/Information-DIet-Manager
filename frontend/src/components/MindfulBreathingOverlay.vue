@@ -11,14 +11,16 @@
       @keydown.esc.stop.prevent="$emit('close')"
       data-testid="mindful-sanctuary"
     >
-      <div class="bloom-stage" :class="`phase-${phase}`">
+      <div class="mandala-stage" :class="`phase-${phase}`">
+        <div class="outer-guide-ring"></div>
+        <div class="ambient-glow"></div>
         <div
-          v-for="idx in 6"
+          v-for="idx in 8"
           :key="idx"
-          class="optical-petal"
-          :style="{ '--petal-idx': idx, '--petal-color': accentColor }"
+          class="aurora-petal"
+          :style="{ '--petal-idx': idx }"
         ></div>
-        <div class="bloom-core">
+        <div class="mandala-core">
           <span class="countdown-digits">{{ remainingSec }}s</span>
         </div>
       </div>
@@ -34,7 +36,7 @@
         @click="$emit('close')"
         data-testid="mindful-close"
       >
-        {{ lang === 'zh' ? '结束校准并返回 (ESC)' : 'Exit Sanctuary (ESC)' }}
+        {{ lang === 'zh' ? '结束校准并返回 (Esc)' : 'Exit sanctuary (Esc)' }}
       </button>
     </div>
   </transition>
@@ -46,7 +48,7 @@ import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
 const props = defineProps({
   open: { type: Boolean, default: false },
   lang: { type: String, default: 'zh' },
-  accentColor: { type: String, default: '#34d399' },
+  accentColor: { type: String, default: '#10b981' },
 })
 
 const emit = defineEmits(['close'])
@@ -56,8 +58,6 @@ const TOTAL_SEC = 60
 let intervalId = null
 
 const remainingSec = computed(() => Math.max(0, TOTAL_SEC - elapsedTicks.value))
-
-// 12-second physiological sigh / vagal cycle: 4s inhale -> 2s hold -> 6s exhale
 const cycleSecond = computed(() => elapsedTicks.value % 12)
 const phase = computed(() => {
   if (cycleSecond.value < 4) return 'inhale'
@@ -67,19 +67,19 @@ const phase = computed(() => {
 
 const phaseTitle = computed(() => {
   if (props.lang === 'zh') {
-    if (phase.value === 'inhale') return '吸气 · 舒展觉知'
-    if (phase.value === 'hold') return '屏息 · 沉淀思绪'
-    return '呼气 · 释放信息过载'
+    if (phase.value === 'inhale') return '吸气，舒展觉知'
+    if (phase.value === 'hold') return '屏息，沉淀思绪'
+    return '呼气，释放碎片过载'
   }
-  if (phase.value === 'inhale') return 'Inhale · Expand Awareness'
-  if (phase.value === 'hold') return 'Hold · Settle Attention'
-  return 'Exhale · Release Cognitive Noise'
+  if (phase.value === 'inhale') return 'Inhale, expand awareness'
+  if (phase.value === 'hold') return 'Hold, settle attention'
+  return 'Exhale, release cognitive noise'
 })
 
 const phaseSubtitle = computed(() => (
   props.lang === 'zh'
-    ? '4 秒深吸 · 2 秒轻停 · 6 秒缓呼 —— 让前额叶从高频跳切恢复平静专注'
-    : '4s Inhale · 2s Hold · 6s Slow Exhale — Restore calm prefrontal focus'
+    ? '4 秒深吸，2 秒轻停，6 秒缓呼。让注意力从高频切换回归平静专注。'
+    : '4s inhale, 2s hold, 6s slow exhale. Restore calm prefrontal focus.'
 ))
 
 function stopTimer() {
@@ -116,101 +116,115 @@ onUnmounted(() => stopTimer())
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: radial-gradient(circle at center, rgba(10, 18, 34, 0.90) 0%, rgba(3, 6, 14, 0.96) 100%);
-  backdrop-filter: blur(36px) saturate(180%);
-  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  background: radial-gradient(circle at 50% 44%, rgba(12, 22, 38, 0.96) 0%, rgba(5, 7, 14, 0.99) 100%);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 36px;
+  gap: 38px;
   padding: 24px;
-  color: #f8fafc;
+  color: #f1f5f9;
   outline: none;
 }
 
-.bloom-stage {
+.mandala-stage {
   position: relative;
-  width: 220px;
-  height: 220px;
+  width: 248px;
+  height: 248px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.optical-petal {
+.outer-guide-ring {
   position: absolute;
-  width: 118px;
-  height: 118px;
+  inset: 6px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, rgba(52, 211, 153, 0.42), rgba(56, 189, 248, 0.14));
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  mix-blend-mode: screen;
-  transform: rotate(calc(var(--petal-idx) * 60deg)) translateY(-34px) scale(1);
-  transition: transform 3.8s cubic-bezier(0.37, 0, 0.63, 1), opacity 3.8s ease;
+  border: 1px dashed rgba(148, 163, 184, 0.22);
 }
 
-.bloom-stage.phase-inhale .optical-petal {
-  transform: rotate(calc(var(--petal-idx) * 60deg + 24deg)) translateY(-48px) scale(1.18);
-  opacity: 0.95;
+.ambient-glow {
+  position: absolute;
+  inset: 28px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.28) 0%, rgba(56, 189, 248, 0.12) 55%, transparent 75%);
+  filter: blur(18px);
 }
-.bloom-stage.phase-hold .optical-petal {
-  transform: rotate(calc(var(--petal-idx) * 60deg + 32deg)) translateY(-50px) scale(1.20);
+
+.aurora-petal {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 32%, rgba(52, 211, 153, 0.46), rgba(56, 189, 248, 0.22) 65%, rgba(129, 140, 248, 0.08));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  transform: rotate(calc(var(--petal-idx) * 45deg)) translateY(-38px) scale(0.96);
+  transition: transform 3.6s cubic-bezier(0.37, 0, 0.63, 1), opacity 3.6s ease;
+}
+
+.mandala-stage.phase-inhale .aurora-petal {
+  transform: rotate(calc(var(--petal-idx) * 45deg + 22deg)) translateY(-48px) scale(1.12);
+  opacity: 0.96;
+}
+.mandala-stage.phase-hold .aurora-petal {
+  transform: rotate(calc(var(--petal-idx) * 45deg + 30deg)) translateY(-50px) scale(1.15);
   opacity: 1;
   transition-duration: 1.9s;
 }
-.bloom-stage.phase-exhale .optical-petal {
-  transform: rotate(calc(var(--petal-idx) * 60deg)) translateY(-16px) scale(0.72);
-  opacity: 0.52;
-  transition-duration: 5.6s;
+.mandala-stage.phase-exhale .aurora-petal {
+  transform: rotate(calc(var(--petal-idx) * 45deg)) translateY(-18px) scale(0.76);
+  opacity: 0.58;
+  transition-duration: 5.5s;
 }
 
-.bloom-core {
+.mandala-core {
   position: relative;
   z-index: 2;
   width: 78px;
   height: 78px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.58);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  backdrop-filter: blur(12px);
+  background: rgba(8, 12, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: 0 0 28px rgba(16, 185, 129, 0.25);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .countdown-digits {
   font-size: 1.15rem;
-  font-weight: 650;
+  font-weight: 660;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
 .sanctuary-copy {
   text-align: center;
-  max-width: 460px;
+  max-width: 440px;
 }
 .phase-heading {
   margin: 0 0 8px;
-  font-size: 1.55rem;
-  font-weight: 680;
+  font-size: 1.48rem;
+  font-weight: 660;
   letter-spacing: -0.025em;
 }
 .phase-sub {
   margin: 0;
-  font-size: 0.88rem;
-  color: rgba(226, 232, 240, 0.72);
+  font-size: 0.87rem;
+  color: #94a3b8;
   line-height: 1.6;
 }
 
 .finish-btn {
-  color: #f8fafc;
-  border-color: rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .sanctuary-fade-enter-active,
 .sanctuary-fade-leave-active {
-  transition: opacity 0.45s ease;
+  transition: opacity 0.22s ease;
 }
 .sanctuary-fade-enter-from,
 .sanctuary-fade-leave-to {
@@ -218,9 +232,9 @@ onUnmounted(() => stopTimer())
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .optical-petal {
-    transform: none !important;
-    transition: opacity 0.5s ease !important;
+  .aurora-petal {
+    transform: rotate(calc(var(--petal-idx) * 45deg)) translateY(-34px) !important;
+    transition: opacity 0.4s ease !important;
   }
 }
 </style>

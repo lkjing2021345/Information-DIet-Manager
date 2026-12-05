@@ -1,10 +1,10 @@
 :root {
-  font-family: 'SF Pro Display', 'Inter', 'Segoe UI Variable Display', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
-  line-height: 1.5;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  line-height: 1.55;
   font-weight: 400;
   color-scheme: dark light;
-  color: #f8fafc;
-  background-color: #05070f;
+  color: #f1f5f9;
+  background-color: #07090f;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -38,7 +38,7 @@ a {
 button:disabled,
 select:disabled,
 input:disabled {
-  opacity: 0.48;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 

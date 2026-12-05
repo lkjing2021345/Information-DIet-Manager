@@ -708,6 +708,7 @@ async function run() {
   assert.equal(pulseCheck.mode, 'deep_work');
   await page.getByTestId('mindful-breathe-btn').click();
   await page.getByTestId('mindful-sanctuary').waitFor({ state: 'visible' });
+  await delay(450);
   await page.screenshot({ path: path.join(artifacts, 'mindful-sanctuary.png') });
   await page.keyboard.press('Escape');
   await page.getByTestId('mindful-sanctuary').waitFor({ state: 'hidden' });

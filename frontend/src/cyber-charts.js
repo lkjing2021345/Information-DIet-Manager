@@ -15,20 +15,20 @@ registerECharts([
   CanvasRenderer,
 ])
 
-// Harmonious Spatial Jewel Palette (high contrast in both Obsidian Dark & Daylight Quartz)
+// Disciplined Mineral & Botanical Spectrum (cohesive tonal harmony, zero carnival clash)
 const COLORS = {
-  entertainment: '#f472b6',
-  learning: '#34d399',
-  news: '#fbbf24',
-  social: '#fb7185',
-  shopping: '#a78bfa',
+  learning: '#10b981',
   tools: '#38bdf8',
-  other: '#94a3b8',
+  news: '#60a5fa',
+  shopping: '#818cf8',
+  social: '#a78bfa',
+  entertainment: '#f59e0b',
+  other: '#64748b',
 }
 
 const CHANNEL_TO_COLOR = {
-  ent: COLORS.entertainment,
   edu: COLORS.learning,
+  ent: COLORS.entertainment,
   news: COLORS.news,
   soc: COLORS.social,
   other: COLORS.other,
@@ -38,7 +38,6 @@ const percentage = value => typeof value === 'number' && Number.isFinite(value) 
 const colorFor = (key, settings) => Object.hasOwn(COLORS, key) ? COLORS[key] : settings.themeColor
 const emptySeries = () => ({ dates: [], repeat: [], positive: [], neutral: [], negative: [] })
 
-// Expose markers for isolated single-day observations while preserving clean smooth curves for contiguous runs.
 const isolatedPointSize = values => (_value, { dataIndex }) => (
   values[dataIndex] !== null
   && (dataIndex === 0 || values[dataIndex - 1] === null)
@@ -58,7 +57,6 @@ function categoryCounts(analysis) {
 
 function selectedSeries(analysis, category) {
   if (analysis?.status !== 'ready') return emptySeries()
-  // Never substitute global series for a category with missing metrics.
   const supplied = analysis.series?.[category]
   if (!Array.isArray(supplied?.dates)) return emptySeries()
   const result = { dates: [...supplied.dates] }
@@ -118,7 +116,7 @@ function buildConstellationSeries(constellation, settings, ui) {
       name: star.title || star.domain || `#${star.id}`,
       value: [Number(star.x || 0) * 100, Number(star.y || 0) * 100, Number(star.dwell_ms || 0)],
       x: Number(star.x || 0) * 160,
-      y: Number(star.y || 0) * 110,
+      y: Number(star.y || 0) * 105,
       symbolSize: Math.round(11 + dwellBoost),
       itemStyle: {
         color,
@@ -128,7 +126,7 @@ function buildConstellationSeries(constellation, settings, ui) {
         borderWidth: 1.2,
       },
       label: {
-        show: constellation.nodes.length <= 18,
+        show: constellation.nodes.length <= 16,
         position: 'right',
         formatter: params => {
           const raw = String(params.data?.name || '')
@@ -146,9 +144,9 @@ function buildConstellationSeries(constellation, settings, ui) {
     target: `star:${edge.target}`,
     value: edge.similarity,
     lineStyle: {
-      width: edge.bridge ? 2.1 : 1.15,
+      width: edge.bridge ? 2.0 : 1.1,
       type: edge.bridge ? 'dashed' : 'solid',
-      color: edge.bridge ? settings.themeColor : (settings.isLightMode ? 'rgba(15,23,42,0.16)' : 'rgba(148,163,184,0.26)'),
+      color: edge.bridge ? settings.themeColor : (settings.isLightMode ? 'rgba(15,23,42,0.14)' : 'rgba(148,163,184,0.24)'),
       curveness: 0.22,
     },
   }))
@@ -163,16 +161,80 @@ function buildConstellationSeries(constellation, settings, ui) {
     emphasis: {
       focus: 'adjacency',
       scale: true,
-      lineStyle: { width: 2.8, opacity: 0.95 },
+      lineStyle: { width: 2.6, opacity: 0.95 },
     },
   }
+}
+
+// Standby instrument watermarks: keeps graphic[0] as the exact text label required by contract tests,
+// while adding delicate optical instrument geometry so idle viewports never look like blank boxes.
+function polarStandbyGraphics(text, ui, isLightMode) {
+  const stroke = isLightMode ? 'rgba(15, 23, 42, 0.06)' : 'rgba(148, 163, 184, 0.08)'
+  return [
+    {
+      type: 'text',
+      left: 'center',
+      top: 'center',
+      z: 3,
+      style: { text, fill: ui.text, fontFamily: ui.fontFamily, fontSize: 12.5, fontWeight: '500', opacity: 0.42 },
+    },
+    {
+      type: 'circle',
+      left: 'center',
+      top: 'middle',
+      z: 1,
+      silent: true,
+      shape: { r: 88 },
+      style: { fill: 'none', stroke, lineWidth: 1, lineDash: [3, 5] },
+    },
+    {
+      type: 'circle',
+      left: 'center',
+      top: 'middle',
+      z: 1,
+      silent: true,
+      shape: { r: 54 },
+      style: { fill: 'none', stroke, lineWidth: 1 },
+    },
+  ]
+}
+
+function horizonStandbyGraphics(text, ui, isLightMode) {
+  const stroke = isLightMode ? 'rgba(15, 23, 42, 0.055)' : 'rgba(148, 163, 184, 0.075)'
+  return [
+    {
+      type: 'text',
+      left: 'center',
+      top: 'center',
+      z: 3,
+      style: { text, fill: ui.text, fontFamily: ui.fontFamily, fontSize: 12.5, fontWeight: '500', opacity: 0.42 },
+    },
+    {
+      type: 'line',
+      left: '10%',
+      top: '34%',
+      z: 1,
+      silent: true,
+      shape: { x1: 0, y1: 0, x2: 360, y2: 0 },
+      style: { stroke, lineWidth: 1, lineDash: [3, 5] },
+    },
+    {
+      type: 'line',
+      left: '10%',
+      top: '68%',
+      z: 1,
+      silent: true,
+      shape: { x1: 0, y1: 0, x2: 360, y2: 0 },
+      style: { stroke, lineWidth: 1, lineDash: [3, 5] },
+    },
+  ]
 }
 
 export function buildCyberChartOptions({ analysis, category = 'global', settings, labels, constellation = null }, onSelect = () => {}) {
   const ui = {
     text: settings.isLightMode ? '#334155' : '#cbd5e1',
-    line: settings.isLightMode ? '#cbd5e1' : '#334155',
-    tooltip: settings.isLightMode ? 'rgba(255,255,255,0.95)' : 'rgba(15,23,42,0.95)',
+    line: settings.isLightMode ? 'rgba(15, 23, 42, 0.10)' : 'rgba(148, 163, 184, 0.14)',
+    tooltip: settings.isLightMode ? 'rgba(255,255,255,0.96)' : 'rgba(10,14,24,0.96)',
     fontFamily: settings.fontFamily,
   }
   const textStyle = { fontFamily: ui.fontFamily }
@@ -183,12 +245,6 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
     textStyle: { color: ui.text, fontFamily: ui.fontFamily },
     borderWidth: 0,
   })
-  const emptyGraphic = text => ({
-    type: 'text',
-    left: 'center',
-    top: 'center',
-    style: { text, fill: ui.text, fontFamily: ui.fontFamily, fontSize: 15, fontWeight: '600', opacity: 0.58 },
-  })
 
   const noMetric = analysis?.status === 'ready' ? labels.missingMetric : labels.noData
   const pieData = categoryCounts(analysis).map(([id, value]) => ({
@@ -197,7 +253,7 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
     value,
     itemStyle: { color: colorFor(id, settings) },
   }))
-  const pieGraphics = pieData.length ? [] : [emptyGraphic(labels.noData)]
+  const pieGraphics = pieData.length ? [] : polarStandbyGraphics(labels.noData, ui, settings.isLightMode)
   if (category !== 'global' && pieData.length) {
     pieGraphics.push({
       type: 'group',
@@ -210,9 +266,9 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
           type: 'rect',
           left: 'center',
           top: 'center',
-          shape: { r: 16, width: 96, height: 32 },
+          shape: { r: 16, width: 92, height: 30 },
           style: {
-            fill: settings.isLightMode ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.08)',
+            fill: settings.isLightMode ? 'rgba(15,23,42,0.05)' : 'rgba(255,255,255,0.07)',
             stroke: settings.themeColor,
             lineWidth: 1,
           },
@@ -221,7 +277,7 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
           type: 'text',
           left: 'center',
           top: 'center',
-          style: { text: labels.returnGlobal, fill: settings.themeColor, fontFamily: ui.fontFamily, fontSize: 12.5, fontWeight: 'bold' },
+          style: { text: labels.returnGlobal, fill: settings.themeColor, fontFamily: ui.fontFamily, fontSize: 12, fontWeight: '600' },
         },
       ],
     })
@@ -229,15 +285,22 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
   const pie = {
     textStyle,
     tooltip: tooltip('item'),
-    legend: { show: Boolean(pieData.length), bottom: '0%', textStyle: { color: ui.text, fontFamily: ui.fontFamily } },
+    legend: {
+      show: Boolean(pieData.length),
+      bottom: '0%',
+      itemWidth: 10,
+      itemHeight: 10,
+      icon: 'circle',
+      textStyle: { color: ui.text, fontFamily: ui.fontFamily, fontSize: 11.5 },
+    },
     graphic: pieGraphics,
     series: pieData.length ? [{
       type: 'pie',
       radius: ['45%', '75%'],
       center: ['50%', '45%'],
-      itemStyle: { borderRadius: 8, borderColor: settings.isLightMode ? '#fff' : '#0f172a', borderWidth: 3 },
+      itemStyle: { borderRadius: 6, borderColor: settings.isLightMode ? '#fff' : '#0b101d', borderWidth: 2.5 },
       label: { show: false },
-      emphasis: { scaleSize: 10, itemStyle: { shadowBlur: 20, shadowColor: 'rgba(0,0,0,0.5)' } },
+      emphasis: { scaleSize: 8, itemStyle: { shadowBlur: 18, shadowColor: 'rgba(0,0,0,0.45)' } },
       data: pieData,
     }] : [],
   }
@@ -259,7 +322,7 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
     graph = {
       textStyle,
       tooltip: tooltip('item'),
-      graphic: structure.nodes.length ? [] : [emptyGraphic(noMetric)],
+      graphic: structure.nodes.length ? [] : polarStandbyGraphics(noMetric, ui, settings.isLightMode),
       series: structure.nodes.length ? [{
         type: 'graph',
         layout: 'force',
@@ -267,7 +330,7 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
         links: structure.links,
         roam: true,
         draggable: true,
-        label: { fontFamily: ui.fontFamily, color: ui.text },
+        label: { fontFamily: ui.fontFamily, color: ui.text, fontSize: 11.5 },
         force: { repulsion: 200, edgeLength: 60 },
         lineStyle: { color: settings.isLightMode ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.2)', curveness: 0.3 },
       }] : [],
@@ -276,16 +339,31 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
 
   const data = selectedSeries(analysis, category)
   const axes = valid => ({
-    xAxis: { show: valid, type: 'category', data: data.dates, axisLine: { lineStyle: { color: ui.line } }, axisLabel: { color: ui.text, fontFamily: ui.fontFamily } },
-    yAxis: { show: valid, type: 'value', min: 0, max: 100, splitLine: { lineStyle: { color: ui.line, type: 'dashed' } }, axisLabel: { color: ui.text, fontFamily: ui.fontFamily, formatter: '{value}%' } },
+    xAxis: {
+      show: valid,
+      type: 'category',
+      boundaryGap: ['8%', '8%'],
+      data: data.dates,
+      axisLine: { lineStyle: { color: ui.line } },
+      axisTick: { show: false },
+      axisLabel: { color: ui.text, fontFamily: ui.fontFamily, fontSize: 11 },
+    },
+    yAxis: {
+      show: valid,
+      type: 'value',
+      min: 0,
+      max: 100,
+      splitLine: { lineStyle: { color: ui.line, type: 'dashed' } },
+      axisLabel: { color: ui.text, fontFamily: ui.fontFamily, fontSize: 11, formatter: '{value}%' },
+    },
   })
   const hasRepeat = data.repeat.some(value => value !== null)
   const repetition = {
     textStyle,
     tooltip: tooltip('axis'),
-    grid: { left: '8%', right: '5%', bottom: '15%', top: '15%' },
+    grid: { left: '10%', right: '5%', bottom: '15%', top: '14%' },
     ...axes(hasRepeat),
-    graphic: hasRepeat ? [] : [emptyGraphic(noMetric)],
+    graphic: hasRepeat ? [] : horizonStandbyGraphics(noMetric, ui, settings.isLightMode),
     series: hasRepeat ? [{
       data: data.repeat,
       type: 'line',
@@ -295,7 +373,7 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
       showSymbol: true,
       showAllSymbol: true,
       symbolSize: 6,
-      lineStyle: { color: settings.themeColor, width: 4, shadowColor: settings.themeColor, shadowBlur: 15 },
+      lineStyle: { color: settings.themeColor, width: 3.5, shadowColor: settings.themeColor, shadowBlur: 15 },
       itemStyle: { color: settings.themeColor, borderWidth: 2, borderColor: '#fff' },
       areaStyle: { color: new graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: `${settings.themeColor}90` }, { offset: 1, color: 'transparent' }]) },
     }] : [],
@@ -304,14 +382,21 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
   const sentiment = {
     textStyle,
     tooltip: tooltip('axis'),
-    legend: { show: hasSentiment, top: '0%', textStyle: { color: ui.text, fontFamily: ui.fontFamily }, icon: 'circle' },
-    grid: { left: '8%', right: '5%', bottom: '20%', top: '20%' },
+    legend: {
+      show: hasSentiment,
+      top: '0%',
+      itemWidth: 9,
+      itemHeight: 9,
+      textStyle: { color: ui.text, fontFamily: ui.fontFamily, fontSize: 11.5 },
+      icon: 'circle',
+    },
+    grid: { left: '10%', right: '5%', bottom: '18%', top: '20%' },
     ...axes(hasSentiment),
-    graphic: hasSentiment ? [] : [emptyGraphic(noMetric)],
+    graphic: hasSentiment ? [] : horizonStandbyGraphics(noMetric, ui, settings.isLightMode),
     series: hasSentiment ? [
-      { name: labels.sent[0], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.positive, itemStyle: { color: '#34d399' }, lineStyle: { width: 3 }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.positive) },
-      { name: labels.sent[1], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.neutral, itemStyle: { color: ui.text }, lineStyle: { width: 2, type: 'dotted' }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.neutral) },
-      { name: labels.sent[2], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.negative, itemStyle: { color: '#fb7185' }, lineStyle: { width: 3 }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.negative) },
+      { name: labels.sent[0], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.positive, itemStyle: { color: '#10b981' }, lineStyle: { width: 2.8 }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.positive) },
+      { name: labels.sent[1], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.neutral, itemStyle: { color: ui.text }, lineStyle: { width: 1.8, type: 'dotted' }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.neutral) },
+      { name: labels.sent[2], type: 'line', smooth: true, smoothMonotone: 'x', connectNulls: false, data: data.negative, itemStyle: { color: '#f59e0b' }, lineStyle: { width: 2.8 }, showSymbol: true, showAllSymbol: true, symbolSize: isolatedPointSize(data.negative) },
     ] : [],
   }
   return { pie, graph, repetition, sentiment }

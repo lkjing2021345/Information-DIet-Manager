@@ -1,62 +1,53 @@
 <template>
-  <section
-    class="metabolism-studio liquid-glass spotlight-card"
-    @mousemove="$emit('card-pointer', $event)"
-    data-testid="metabolism-studio"
-  >
-    <!-- Top Prescription Mode Dock & Mindful Reset Trigger -->
-    <div class="studio-dock-row">
-      <div class="prescription-dock" role="radiogroup" :aria-label="t.dietModeLabel" data-testid="diet-mode-dock">
-        <button
-          v-for="mode in dietModes"
-          :key="mode.id"
-          type="button"
-          role="radio"
-          class="dock-mode-pill"
-          :class="{ active: activeDietMode === mode.id }"
-          :aria-checked="activeDietMode === mode.id"
-          :data-testid="`diet-mode-${mode.id}`"
-          @click="$emit('select-diet-mode', mode.id)"
-        >
-          <span class="mode-dot" :style="{ backgroundColor: mode.hue }"></span>
-          <span>{{ lang === 'zh' ? mode.zh : mode.en }}</span>
-        </button>
-      </div>
-
-      <div class="studio-right-tools">
-        <span class="mode-desc-hint">{{ currentModeDesc }}</span>
-        <button
-          type="button"
-          class="glass-pill-btn breathe-trigger-btn"
-          @click="$emit('open-breathe')"
-          data-testid="mindful-breathe-btn"
-        >
-          <span class="breathe-orb"></span>
-          <span>{{ lang === 'zh' ? '60s 呼吸降噪' : '60s Mindful Reset' }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Main Studio Split: 3 Concentric Rings + 24h Circadian Crystal Spectrum -->
-    <div class="studio-main-grid">
-      <!-- Left: Apple Watch Inspired Concentric Cognitive Nutrition Rings -->
-      <div class="rings-cluster">
-        <div class="rings-svg-wrap">
-          <svg viewBox="0 0 180 180" class="concentric-svg" role="img" :aria-label="t.ringsTitle">
+  <div class="metabolism-observatory" data-testid="metabolism-studio">
+    <!-- Main Observatory Split: Sculpted Chronograph Dial (Focal Point) + Circadian Equalizer -->
+    <div class="observatory-split">
+      <div class="chronograph-cluster">
+        <div class="dial-stage">
+          <div class="dial-halo" :style="{ '--halo-color': activeModeHue }"></div>
+          <svg viewBox="0 0 212 212" class="chronograph-svg" role="img" :aria-label="t.ringsTitle">
             <defs>
-              <filter id="ring-glow" x="-20%" y="-20%" width="140%" height="140%">
-                <feGaussianBlur stdDeviation="2.5" result="blur" />
+              <linearGradient id="grad-deep" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#38bdf8" />
+                <stop offset="100%" stop-color="#818cf8" />
+              </linearGradient>
+              <linearGradient id="grad-calm" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#34d399" />
+              </linearGradient>
+              <linearGradient id="grad-entropy" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#a78bfa" />
+                <stop offset="100%" stop-color="#c084fc" />
+              </linearGradient>
+              <filter id="dial-bloom" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="3" result="blur" />
                 <feMerge>
                   <feMergeNode in="blur" />
                   <feMergeNode in="SourceGraphic" />
                 </feMerge>
               </filter>
             </defs>
-            <g transform="rotate(-90 90 90)">
+
+            <!-- Precision 36-tick optical watch bezel -->
+            <g class="bezel-ticks">
+              <line
+                v-for="tick in 36"
+                :key="tick"
+                x1="106"
+                :y1="tick % 3 === 0 ? 6 : 8"
+                x2="106"
+                :y2="tick % 3 === 0 ? 12 : 11"
+                :transform="`rotate(${tick * 10} 106 106)`"
+                :class="{ major: tick % 3 === 0 }"
+              />
+            </g>
+
+            <!-- Concentric Metabolism Rings -->
+            <g transform="rotate(-90 106 106)">
               <template v-for="ring in ringSpecs" :key="ring.id">
                 <circle
-                  cx="90"
-                  cy="90"
+                  cx="106"
+                  cy="106"
                   :r="ring.r"
                   fill="none"
                   class="ring-track"
@@ -64,125 +55,157 @@
                 />
                 <circle
                   v-if="ring.score !== null"
-                  cx="90"
-                  cy="90"
+                  cx="106"
+                  cy="106"
                   :r="ring.r"
                   fill="none"
                   class="ring-progress"
-                  :stroke="ring.color"
+                  :stroke="`url(#grad-${ring.id})`"
                   :stroke-width="ring.width"
                   stroke-linecap="round"
                   :stroke-dasharray="ring.circumference"
                   :stroke-dashoffset="ring.dashOffset"
-                  filter="url(#ring-glow)"
+                  filter="url(#dial-bloom)"
                 />
               </template>
             </g>
           </svg>
-          <div class="rings-center-readout">
-            <span class="center-value">{{ compositeReadinessLabel }}</span>
-            <span class="center-caption">{{ lang === 'zh' ? '代谢指数' : 'Metabolism' }}</span>
+
+          <div class="dial-center-readout">
+            <strong class="dial-index-num">{{ compositeReadinessLabel }}</strong>
+            <span class="dial-index-label">{{ lang === 'zh' ? '代谢指数' : 'Index' }}</span>
           </div>
         </div>
 
-        <div class="rings-legend">
+        <div class="rings-readouts">
           <div
             v-for="ring in ringSpecs"
             :key="ring.id"
-            class="ring-metric-item"
+            class="ring-readout-row"
             :data-testid="`ring-${ring.id}`"
           >
-            <div class="ring-metric-head">
-              <span class="ring-swatch" :style="{ backgroundColor: ring.color }"></span>
-              <span class="ring-name">{{ ring.label }}</span>
-              <strong class="ring-pct">{{ ring.score !== null ? `${ring.score}%` : '—' }}</strong>
+            <div class="readout-title-line">
+              <span class="readout-pip" :style="{ backgroundColor: ring.solidColor }"></span>
+              <span class="readout-name">{{ ring.label }}</span>
+              <strong class="readout-score">{{ ring.score !== null ? `${ring.score}%` : '—' }}</strong>
             </div>
-            <span class="ring-sub">
-              {{ ring.score !== null ? `${ring.sub} · ${lang === 'zh' ? '目标' : 'Target'} ${ring.target}%` : ring.emptyHint }}
+            <span class="readout-desc">
+              {{ ring.score !== null ? `${ring.sub}（${lang === 'zh' ? '目标' : 'Goal'} ${ring.target}%）` : ring.emptyHint }}
             </span>
           </div>
         </div>
       </div>
 
-      <!-- Right: 24-Hour Circadian Attention Crystal Spectrum -->
-      <div class="circadian-panel" data-testid="circadian-spectrum">
-        <div class="circadian-head">
+      <!-- Right: Open Architectural 24h Circadian Equalizer (no inner box-in-box!) -->
+      <div class="circadian-equalizer" data-testid="circadian-spectrum">
+        <div class="equalizer-head">
           <div>
-            <span class="section-kicker">{{ lang === 'zh' ? '24H 昼夜阅读节律光谱' : '24H Circadian Attention Spectrum' }}</span>
-            <p class="circadian-sub">
-              {{ lang === 'zh' ? '柱高映射各时段阅读活跃度，翡翠亮芯代表深层精读占比' : 'Bar height reflects hourly reading volume; emerald core indicates deep-read ratio' }}
+            <h3 class="equalizer-title">{{ lang === 'zh' ? '24 小时阅读节律光谱' : '24-hour reading rhythm' }}</h3>
+            <p class="equalizer-sub">
+              {{ lang === 'zh' ? '柱体高度反映各时段活跃度，翠绿亮芯代表长文精读占比' : 'Height shows hourly activity; jade core indicates sustained deep reading' }}
             </p>
           </div>
-          <span v-if="activePeakSlot" class="peak-slot-badge">{{ activePeakSlot }}</span>
+          <span v-if="activePeakSlot" class="peak-tag">{{ activePeakSlot }}</span>
         </div>
 
-        <div class="crystal-bars" role="list">
+        <div class="equalizer-bars" role="list">
           <div
             v-for="slot in normalizedHours"
             :key="slot.hour"
             role="listitem"
-            class="crystal-col"
+            class="eq-col"
             :title="slot.tooltip"
           >
-            <div class="crystal-track">
+            <div class="eq-track">
               <div
-                class="crystal-fill"
-                :style="{ height: `${slot.heightPct}%`, opacity: slot.active ? 0.92 : 0.18 }"
+                class="eq-fill"
+                :style="{ height: `${slot.heightPct}%`, opacity: slot.active ? 0.95 : 0.22 }"
               >
                 <div
                   v-if="slot.deepRatio > 0"
-                  class="crystal-deep-core"
+                  class="eq-jade-core"
                   :style="{ height: `${Math.round(slot.deepRatio * 100)}%` }"
                 ></div>
               </div>
             </div>
-            <span v-if="slot.hour % 6 === 0 || slot.hour === 23" class="hour-tick">
+            <span v-if="slot.hour % 6 === 0 || slot.hour === 23" class="eq-hour-label">
               {{ String(slot.hour).padStart(2, '0') }}
             </span>
-            <span v-else class="hour-tick-spacer"></span>
+            <span v-else class="eq-hour-spacer"></span>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Bottom: Serendipity Time-Capsules (Forgotten Gems Resurfacing) -->
-    <div class="serendipity-ribbon" data-testid="serendipity-ribbon">
-      <div class="serendipity-header">
-        <span class="section-kicker">✦ {{ t.serendipityTitle }}</span>
-        <span class="serendipity-caption">{{ t.serendipitySub }}</span>
+    <!-- Hairline-Separated Mode Prescription Strip + Mindful Sanctuary Trigger -->
+    <div class="prescription-bar">
+      <div class="mode-pills" role="radiogroup" :aria-label="t.dietModeLabel" data-testid="diet-mode-dock">
+        <button
+          v-for="mode in dietModes"
+          :key="mode.id"
+          type="button"
+          role="radio"
+          class="mode-pill"
+          :class="{ active: activeDietMode === mode.id }"
+          :aria-checked="activeDietMode === mode.id"
+          :data-testid="`diet-mode-${mode.id}`"
+          @click="$emit('select-diet-mode', mode.id)"
+        >
+          <span class="mode-pip" :style="{ backgroundColor: mode.hue }"></span>
+          <span>{{ lang === 'zh' ? mode.zh : mode.en }}</span>
+        </button>
       </div>
 
-      <div v-if="serendipity && serendipity.length" class="gems-grid">
+      <div class="mode-bar-right">
+        <span class="mode-summary-copy">{{ currentModeDesc }}</span>
+        <button
+          type="button"
+          class="glass-pill-btn sanctuary-btn"
+          @click="$emit('open-breathe')"
+          data-testid="mindful-breathe-btn"
+        >
+          <span class="jade-pulse"></span>
+          <span>{{ lang === 'zh' ? '60s 呼吸降噪' : '60s Breath reset' }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Serendipity Resonance Strip (clean architectural layout, only elevated when gems exist) -->
+    <div v-if="serendipity && serendipity.length" class="serendipity-strip" data-testid="serendipity-ribbon">
+      <div class="serendipity-title-row">
+        <span class="serendipity-heading">{{ t.serendipityTitle }}</span>
+        <span class="serendipity-note">{{ t.serendipitySub }}</span>
+      </div>
+      <div class="gems-row">
         <article
           v-for="gem in serendipity"
           :key="gem.id"
-          class="gem-capsule"
+          class="gem-item"
           data-testid="serendipity-gem"
         >
-          <div class="gem-top">
-            <span class="resonance-pill">{{ t.starResonance }} {{ gem.similarity_pct }}%</span>
-            <span v-if="gem.domain" class="gem-domain">{{ gem.domain }}</span>
+          <div class="gem-meta-top">
+            <span class="gem-match">{{ t.starResonance }} {{ gem.similarity_pct }}%</span>
+            <span v-if="gem.domain" class="gem-host">{{ gem.domain }}</span>
           </div>
           <a
             v-if="safeUrl(gem.url)"
             :href="safeUrl(gem.url)"
             target="_blank"
             rel="noopener noreferrer"
-            class="gem-title"
+            class="gem-link"
           >{{ gem.title || t.untitled }}</a>
-          <span v-else class="gem-title" @click="$emit('inspect-item', gem.id)">{{ gem.title || t.untitled }}</span>
-          <div class="gem-foot">
+          <span v-else class="gem-link" @click="$emit('inspect-item', gem.id)">{{ gem.title || t.untitled }}</span>
+          <div class="gem-meta-foot">
             <span v-if="formatDwell(gem.dwell_ms)">{{ t.dwellBadge }} {{ formatDwell(gem.dwell_ms) }}</span>
             <span v-if="gem.scroll_pct != null">{{ t.scrollBadge }} {{ gem.scroll_pct }}%</span>
-            <button type="button" class="gem-locate-btn" @click="$emit('inspect-item', gem.id)">
-              {{ lang === 'zh' ? '定位足迹 →' : 'Locate →' }}
+            <button type="button" class="gem-trace-action" @click="$emit('inspect-item', gem.id)">
+              {{ t.locateInTrace }}
             </button>
           </div>
         </article>
       </div>
-      <p v-else class="serendipity-empty">{{ t.serendipityEmpty }}</p>
     </div>
-  </section>
+  </div>
 </template>
 
 <script setup>
@@ -197,25 +220,24 @@ const props = defineProps({
   t: { type: Object, required: true },
 })
 
-defineEmits(['select-diet-mode', 'open-breathe', 'inspect-item', 'card-pointer'])
+defineEmits(['select-diet-mode', 'open-breathe', 'inspect-item'])
 
 const dietModes = DIET_MODES
 const safeUrl = url => safeHttpUrl(url)
 const formatDwell = ms => formatDwellDuration(ms)
 
-const currentModeDesc = computed(() => {
-  const mode = dietModes.find(m => m.id === props.activeDietMode) || dietModes[0]
-  return props.lang === 'zh' ? mode.descZh : mode.descEn
-})
+const activeModeObj = computed(() => dietModes.find(m => m.id === props.activeDietMode) || dietModes[0])
+const activeModeHue = computed(() => activeModeObj.value.hue)
+const currentModeDesc = computed(() => (props.lang === 'zh' ? activeModeObj.value.descZh : activeModeObj.value.descEn))
 
 const ringSpecs = computed(() => {
   const rings = props.metabolism?.rings || {}
   const defs = [
     {
       id: 'deep',
-      r: 72,
-      width: 11,
-      color: '#38bdf8',
+      r: 82,
+      width: 11.5,
+      solidColor: '#38bdf8',
       label: props.t.ringDeep,
       sub: props.t.ringDeepSub,
       emptyHint: props.t.ringNoVisits,
@@ -224,9 +246,9 @@ const ringSpecs = computed(() => {
     },
     {
       id: 'calm',
-      r: 54,
-      width: 11,
-      color: '#34d399',
+      r: 63,
+      width: 11.5,
+      solidColor: '#10b981',
       label: props.t.ringCalm,
       sub: props.t.ringCalmSub,
       emptyHint: props.t.ringNoVisits,
@@ -235,9 +257,9 @@ const ringSpecs = computed(() => {
     },
     {
       id: 'entropy',
-      r: 36,
-      width: 11,
-      color: '#a78bfa',
+      r: 44,
+      width: 11.5,
+      solidColor: '#a78bfa',
       label: props.t.ringEntropy,
       sub: props.t.ringEntropySub,
       emptyHint: props.t.ringNoVectors,
@@ -264,8 +286,7 @@ const ringSpecs = computed(() => {
 const compositeReadinessLabel = computed(() => {
   const valid = ringSpecs.value.filter(r => r.score !== null)
   if (!valid.length) return '—'
-  const mean = Math.round(valid.reduce((acc, r) => acc + r.score, 0) / valid.length)
-  return `${mean}`
+  return `${Math.round(valid.reduce((acc, r) => acc + r.score, 0) / valid.length)}`
 })
 
 const normalizedHours = computed(() => {
@@ -279,21 +300,14 @@ const normalizedHours = computed(() => {
   return raw.map((h, idx) => {
     const w = weights[idx]
     const active = w > 0
-    const heightPct = active ? Math.max(14, Math.round((w / maxWeight) * 100)) : 8
+    const heightPct = active ? Math.max(16, Math.round((w / maxWeight) * 100)) : 10
     const deepRatio = h.dwell_ms > 0 ? Math.min(1, Math.max(0, h.deep_dwell_ms / h.dwell_ms)) : 0
     const dwellLabel = formatDwellDuration(h.dwell_ms)
     const hrStr = `${String(h.hour).padStart(2, '0')}:00`
     const tooltip = props.lang === 'zh'
-      ? `${hrStr} · 归档 ${h.item_count} 篇${dwellLabel ? ` · 阅读 ${dwellLabel}` : ''}`
-      : `${hrStr} · ${h.item_count} pages${dwellLabel ? ` · ${dwellLabel} dwell` : ''}`
-    return {
-      hour: h.hour,
-      active,
-      weight: w,
-      heightPct,
-      deepRatio,
-      tooltip,
-    }
+      ? `${hrStr}：归档 ${h.item_count} 篇${dwellLabel ? `，阅读 ${dwellLabel}` : ''}`
+      : `${hrStr}: ${h.item_count} pages${dwellLabel ? `, ${dwellLabel} read` : ''}`
+    return { hour: h.hour, active, weight: w, heightPct, deepRatio, tooltip }
   })
 })
 
@@ -301,120 +315,66 @@ const activePeakSlot = computed(() => {
   const active = normalizedHours.value.filter(s => s.active)
   if (!active.length) return ''
   const best = [...active].sort((a, b) => b.weight - a.weight)[0]
-  return `${String(best.hour).padStart(2, '0')}:00 PEAK`
+  return props.t.peakAtHour.replace('{h}', String(best.hour).padStart(2, '0'))
 })
 
 const serendipity = computed(() => props.metabolism?.serendipity || [])
 </script>
 
 <style scoped>
-.metabolism-studio {
-  padding: 20px 26px 22px;
+.metabolism-observatory {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hairline);
 }
 
-.studio-dock-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.prescription-dock {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--input-bg);
-  border: 1px solid var(--hairline);
-  flex-wrap: wrap;
-}
-
-.dock-mode-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 13px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 0.8rem;
-  font-weight: 560;
-  cursor: pointer;
-  transition: all 0.28s var(--spring-out);
-}
-.dock-mode-pill:hover {
-  color: var(--text-primary);
-}
-.dock-mode-pill.active {
-  background: var(--glass-bg-elevated);
-  border-color: var(--hairline);
-  color: var(--text-primary);
-  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.35);
-}
-.mode-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-
-.studio-right-tools {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.mode-desc-hint {
-  font-size: 0.78rem;
-  color: var(--text-tertiary);
-}
-.breathe-trigger-btn {
-  border-color: rgba(52, 211, 153, 0.36);
-}
-.breathe-orb {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 10px #34d399;
-  animation: gentle-pulse 4s ease-in-out infinite;
-}
-@keyframes gentle-pulse {
-  0%, 100% { transform: scale(0.88); opacity: 0.75; }
-  50% { transform: scale(1.22); opacity: 1; }
-}
-
-.studio-main-grid {
+.observatory-split {
   display: grid;
-  grid-template-columns: minmax(300px, 5fr) minmax(320px, 7fr);
-  gap: 24px;
+  grid-template-columns: minmax(320px, 5.2fr) minmax(320px, 6.8fr);
+  gap: 32px;
   align-items: center;
 }
 
-.rings-cluster {
+.chronograph-cluster {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 24px;
 }
 
-.rings-svg-wrap {
+.dial-stage {
   position: relative;
-  width: 164px;
-  height: 164px;
+  width: 196px;
+  height: 196px;
   flex-shrink: 0;
 }
-.concentric-svg {
+
+.dial-halo {
+  position: absolute;
+  inset: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--halo-color, #38bdf8) 22%, transparent) 0%, transparent 72%);
+  filter: blur(16px);
+  pointer-events: none;
+}
+
+.chronograph-svg {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
 }
+
+.bezel-ticks line {
+  stroke: var(--hairline-strong);
+  stroke-width: 1;
+}
+.bezel-ticks line.major {
+  stroke: color-mix(in srgb, var(--primary-color) 45%, var(--hairline-strong));
+  stroke-width: 1.4;
+}
+
 .ring-track {
   stroke: var(--hairline);
 }
@@ -422,132 +382,131 @@ const serendipity = computed(() => props.metabolism?.serendipity || [])
   transition: stroke-dashoffset 0.85s var(--spring-out);
 }
 
-.rings-center-readout {
+.dial-center-readout {
   position: absolute;
   inset: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   pointer-events: none;
 }
-.center-value {
-  font-size: 1.38rem;
-  font-weight: 720;
-  letter-spacing: -0.03em;
+.dial-index-num {
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
   color: var(--text-primary);
 }
-.center-caption {
-  font-size: 0.66rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+.dial-index-label {
+  margin-top: 2px;
+  font-size: 0.72rem;
   color: var(--text-tertiary);
 }
 
-.rings-legend {
+.rings-readouts {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 13px;
   min-width: 0;
 }
-.ring-metric-item {
+.ring-readout-row {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.ring-metric-head {
+.readout-title-line {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
-.ring-swatch {
+.readout-pip {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
 }
-.ring-name {
-  font-size: 0.83rem;
+.readout-name {
+  font-size: 0.86rem;
   font-weight: 600;
   color: var(--text-primary);
 }
-.ring-pct {
+.readout-score {
   margin-left: auto;
-  font-size: 0.9rem;
-  font-weight: 700;
+  font-size: 0.96rem;
+  font-weight: 680;
   color: var(--text-primary);
 }
-.ring-sub {
-  font-size: 0.73rem;
+.readout-desc {
+  font-size: 0.75rem;
   color: var(--text-tertiary);
-  padding-left: 15px;
+  padding-left: 16px;
 }
 
-/* Circadian 24h Crystal Spectrum */
-.circadian-panel {
-  padding: 14px 18px;
-  border-radius: 18px;
-  background: var(--glass-bg-subtle);
-  border: 1px solid var(--hairline);
+/* Open Architectural 24h Equalizer */
+.circadian-equalizer {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+  padding-left: 28px;
+  border-left: 1px solid var(--hairline);
 }
-.circadian-head {
+.equalizer-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
-.section-kicker {
-  font-size: 0.74rem;
-  font-weight: 680;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
+.equalizer-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 620;
+  color: var(--text-primary);
 }
-.circadian-sub {
+.equalizer-sub {
   margin: 3px 0 0;
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   color: var(--text-tertiary);
 }
-.peak-slot-badge {
-  font-size: 0.7rem;
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  padding: 2px 8px;
+.peak-tag {
+  font-size: 0.74rem;
+  font-weight: 560;
+  padding: 2px 10px;
   border-radius: 999px;
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 30%, transparent);
   white-space: nowrap;
 }
 
-.crystal-bars {
+.equalizer-bars {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
-  gap: 5px;
-  height: 92px;
+  gap: 6px;
+  height: 108px;
   align-items: end;
 }
-.crystal-col {
+.eq-col {
   height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
-.crystal-track {
+.eq-track {
   flex: 1;
   width: 100%;
-  max-width: 11px;
+  max-width: 10px;
   border-radius: 999px;
-  background: var(--input-bg);
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--hairline);
   display: flex;
   align-items: flex-end;
   overflow: hidden;
 }
-.crystal-fill {
+.eq-fill {
   width: 100%;
   border-radius: 999px;
   background: linear-gradient(180deg, var(--primary-color), rgba(129, 140, 248, 0.55));
@@ -555,128 +514,191 @@ const serendipity = computed(() => props.metabolism?.serendipity || [])
   align-items: flex-end;
   transition: height 0.55s var(--spring-out);
 }
-.crystal-deep-core {
+.eq-jade-core {
   width: 100%;
   border-radius: 999px;
-  background: #34d399;
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+  background: #10b981;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.7);
 }
-.hour-tick,
-.hour-tick-spacer {
+.eq-hour-label,
+.eq-hour-spacer {
   height: 12px;
-  font-size: 0.64rem;
+  font-size: 0.68rem;
   color: var(--text-tertiary);
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
-/* Serendipity Time-Capsules */
-.serendipity-ribbon {
-  padding-top: 14px;
+/* Mode Prescription Bar */
+.prescription-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--input-bg);
+  border: 1px solid var(--hairline);
+  flex-wrap: wrap;
+}
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 540;
+  cursor: pointer;
+  transition: color 0.2s ease, background-color 0.2s ease;
+}
+.mode-pill:hover {
+  color: var(--text-primary);
+}
+.mode-pill.active {
+  background: color-mix(in srgb, var(--primary-color) 16%, var(--glass-bg-subtle));
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.mode-pip {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.mode-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.mode-summary-copy {
+  font-size: 0.79rem;
+  color: var(--text-tertiary);
+}
+.sanctuary-btn {
+  border-color: rgba(16, 185, 129, 0.36);
+}
+.jade-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
+}
+
+/* Serendipity Strip (only shown when gems exist) */
+.serendipity-strip {
+  padding-top: 16px;
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.serendipity-header {
+.serendipity-title-row {
   display: flex;
   align-items: baseline;
   gap: 10px;
   flex-wrap: wrap;
 }
-.serendipity-caption {
+.serendipity-heading {
+  font-size: 0.84rem;
+  font-weight: 620;
+  color: var(--text-primary);
+}
+.serendipity-note {
   font-size: 0.76rem;
   color: var(--text-tertiary);
 }
-.gems-grid {
+.gems-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-.gem-capsule {
+.gem-item {
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--glass-bg-subtle);
   border: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: transform 0.25s var(--spring-out), border-color 0.25s ease;
 }
-.gem-capsule:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--primary-color) 45%, var(--hairline));
-}
-.gem-top {
+.gem-meta-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.resonance-pill {
-  font-size: 0.7rem;
-  font-weight: 640;
-  padding: 1px 8px;
-  border-radius: 999px;
+.gem-match {
+  font-size: 0.72rem;
+  font-weight: 600;
   color: #a78bfa;
-  background: rgba(167, 139, 250, 0.14);
-  border: 1px solid rgba(167, 139, 250, 0.34);
 }
-.gem-domain {
-  font-size: 0.7rem;
+.gem-host {
+  font-size: 0.72rem;
   color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gem-title {
+.gem-link {
   font-size: 0.86rem;
-  font-weight: 600;
+  font-weight: 580;
   color: var(--text-primary);
-  line-height: 1.4;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  line-height: 1.42;
   cursor: pointer;
 }
-.gem-title:hover {
+.gem-link:hover {
   color: var(--primary-color);
 }
-.gem-foot {
+.gem-meta-foot {
   margin-top: auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.72rem;
+  font-size: 0.73rem;
   color: var(--text-tertiary);
 }
-.gem-locate-btn {
+.gem-trace-action {
   margin-left: auto;
   border: none;
   background: transparent;
   color: var(--primary-color);
   font: inherit;
-  font-size: 0.73rem;
-  font-weight: 600;
+  font-size: 0.74rem;
+  font-weight: 560;
   cursor: pointer;
   padding: 0;
 }
-.serendipity-empty {
-  margin: 0;
-  font-size: 0.79rem;
-  color: var(--text-tertiary);
-}
 
 @media (max-width: 980px) {
-  .studio-main-grid {
+  .observatory-split {
     grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
   }
-  .gems-grid {
+  .circadian-equalizer {
+    padding-left: 0;
+    border-left: none;
+    padding-top: 18px;
+    border-top: 1px solid var(--hairline);
+  }
+  .gems-row {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 560px) {
-  .rings-cluster {
+  .chronograph-cluster {
     flex-direction: column;
     align-items: flex-start;
   }

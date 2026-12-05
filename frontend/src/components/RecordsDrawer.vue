@@ -16,7 +16,7 @@
     >
       <div class="drawer-header">
         <div>
-          <h3 id="drawer-title">{{ hasActiveFilters ? `${t.records} (${t.filteredShort})` : t.records }}</h3>
+          <h3 id="drawer-title">{{ hasActiveFilters ? `${t.records}（${t.filteredShort}）` : t.records }}</h3>
           <p v-if="records.total !== null" class="drawer-sub">
             {{ t.loaded.replace('{n}', records.items.length).replace('{total}', records.total) }}
           </p>
@@ -28,7 +28,11 @@
           :title="t.close"
           :aria-label="t.close"
           data-testid="drawer-close"
-        >✕</button>
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none">
+            <path d="M18 6L6 18M6 6l12 12"></path>
+          </svg>
+        </button>
       </div>
 
       <p v-if="recordsError" class="drawer-alert" role="alert">{{ t.recordsError }}</p>
@@ -46,8 +50,8 @@
               class="cyber-tag"
               v-for="tag in tags"
               :key="tag"
-              :style="{ color: themeColor, borderColor: `${themeColor}55`, backgroundColor: `${themeColor}14` }"
-            ># {{ tag }}</span>
+              :style="{ color: themeColor, borderColor: `${themeColor}44`, backgroundColor: `${themeColor}12` }"
+            >#{{ tag }}</span>
           </div>
         </div>
 
@@ -87,10 +91,10 @@
                     {{ t.visitsBadge.replace('{n}', item.attention.visit_count) }}
                   </span>
                   <span v-if="formatDwell(item.attention?.total_dwell_ms)" class="meta-badge accent-meta">
-                    {{ t.dwellBadge }}: {{ formatDwell(item.attention.total_dwell_ms) }}
+                    {{ t.dwellBadge }} {{ formatDwell(item.attention.total_dwell_ms) }}
                   </span>
                   <span v-if="item.attention?.max_scroll_pct != null" class="meta-badge">
-                    {{ t.scrollBadge }}: {{ item.attention.max_scroll_pct }}%
+                    {{ t.scrollBadge }} {{ item.attention.max_scroll_pct }}%
                   </span>
                 </div>
               </div>
@@ -193,9 +197,9 @@ function onKeydown(event) {
 .drawer-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(3, 6, 15, 0.45);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: var(--backdrop-scrim);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   z-index: 1000;
 }
 
@@ -203,13 +207,14 @@ function onKeydown(event) {
   position: fixed;
   top: 0;
   right: 0;
+  bottom: 0;
   width: 460px;
   max-width: 92vw;
-  height: 100vh;
+  height: 100dvh;
   box-sizing: border-box;
   z-index: 1001;
-  border-radius: 24px 0 0 24px;
-  border-left-width: 3px;
+  border-radius: 22px 0 0 22px;
+  border-left-width: 2px;
   border-left-style: solid;
   padding: 24px;
   overflow-y: auto;
@@ -218,6 +223,7 @@ function onKeydown(event) {
   flex-direction: column;
   gap: 20px;
   background: var(--glass-bg-elevated);
+  box-shadow: -24px 0 60px -16px rgba(0, 0, 0, 0.75);
   outline: none;
 }
 
@@ -231,8 +237,8 @@ function onKeydown(event) {
 }
 .drawer-header h3 {
   margin: 0;
-  font-size: 1.2rem;
-  font-weight: 660;
+  font-size: 1.14rem;
+  font-weight: 650;
   letter-spacing: -0.02em;
 }
 .drawer-sub {
@@ -241,8 +247,8 @@ function onKeydown(event) {
   color: var(--text-tertiary);
 }
 .close-btn {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   flex-shrink: 0;
 }
@@ -250,10 +256,10 @@ function onKeydown(event) {
 .drawer-alert {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(251, 113, 133, 0.12);
-  border: 1px solid rgba(251, 113, 133, 0.35);
-  color: #fb7185;
+  border-radius: 10px;
+  background: rgba(244, 63, 94, 0.12);
+  border: 1px solid rgba(244, 63, 94, 0.34);
+  color: #f43f5e;
   font-size: 0.82rem;
 }
 
@@ -261,12 +267,10 @@ function onKeydown(event) {
   margin-bottom: 18px;
 }
 .section-title {
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
+  font-size: 0.8rem;
+  font-weight: 610;
+  color: var(--text-secondary);
   margin: 0 0 10px 0;
-  font-weight: 650;
 }
 
 .tags-container {
@@ -275,11 +279,12 @@ function onKeydown(event) {
   gap: 8px;
 }
 .cyber-tag {
-  padding: 4px 12px;
-  border-radius: 999px;
+  padding: 4px 10px;
+  border-radius: 8px;
   border: 1px solid;
-  font-size: 0.8rem;
-  font-weight: 560;
+  font-size: 0.79rem;
+  font-weight: 550;
+  line-height: 1.45;
   max-width: 100%;
   box-sizing: border-box;
   overflow-wrap: anywhere;
@@ -287,10 +292,10 @@ function onKeydown(event) {
 
 .integrity-note {
   padding: 10px 14px;
-  border-left: 3px solid;
-  border-radius: 0 10px 10px 0;
-  background: var(--glass-bg-subtle);
-  font-size: 0.82rem;
+  border-left: 2px solid;
+  border-radius: 0 9px 9px 0;
+  background: var(--input-bg);
+  font-size: 0.81rem;
   line-height: 1.55;
   color: var(--text-secondary);
 }
@@ -307,28 +312,28 @@ function onKeydown(event) {
   left: 5px;
   top: 10px;
   bottom: 0;
-  width: 1.5px;
-  background: var(--hairline);
+  width: 1px;
+  background: var(--hairline-strong);
 }
 .spatial-timeline li {
   position: relative;
   padding-left: 24px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 .timeline-dot {
   position: absolute;
   left: 0;
-  top: 8px;
+  top: 9px;
   width: 11px;
   height: 11px;
   border-radius: 50%;
   background: var(--bg-canvas);
-  border: 2.5px solid;
+  border: 2px solid;
 }
 .timeline-card {
   padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--glass-bg-subtle);
+  border-radius: 12px;
+  background: var(--input-bg);
   border: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
@@ -338,7 +343,7 @@ function onKeydown(event) {
 }
 .spatial-timeline li.is-highlighted .timeline-card {
   border-color: var(--primary-color);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 28%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 24%, transparent);
 }
 
 .timeline-meta {
@@ -350,7 +355,6 @@ function onKeydown(event) {
 .timeline-meta .time {
   font-size: 0.75rem;
   color: var(--text-tertiary);
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 .domain-chip {
   font-size: 0.71rem;
@@ -363,11 +367,11 @@ function onKeydown(event) {
 }
 
 .timeline-card .title {
-  font-size: 0.94rem;
+  font-size: 0.93rem;
   color: var(--text-primary);
   text-decoration: none;
-  line-height: 1.45;
-  font-weight: 600;
+  line-height: 1.44;
+  font-weight: 590;
 }
 .timeline-card .title:hover {
   color: var(--primary-color);
@@ -391,7 +395,7 @@ function onKeydown(event) {
   font-size: 0.72rem;
   padding: 2px 8px;
   border-radius: 6px;
-  background: var(--input-bg);
+  background: var(--glass-bg-subtle);
   border: 1px solid var(--hairline);
   color: var(--text-tertiary);
 }
@@ -411,10 +415,10 @@ function onKeydown(event) {
   color: var(--text-secondary);
 }
 .orbital-spinner {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  border: 2.5px solid var(--hairline);
+  border: 2px solid var(--hairline);
   border-top-color: var(--primary-color);
   animation: spin 0.9s linear infinite;
   margin-bottom: 12px;
@@ -433,7 +437,7 @@ function onKeydown(event) {
 
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.32s ease;
+  transition: opacity 0.28s ease;
 }
 .fade-enter-from,
 .fade-leave-to {
@@ -441,7 +445,7 @@ function onKeydown(event) {
 }
 .slide-enter-active,
 .slide-leave-active {
-  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .slide-enter-from,
 .slide-leave-to {
