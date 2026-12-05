@@ -537,7 +537,8 @@ const highSimilarityCount = computed(() => {
 const sentimentMixLabel = computed(() => {
   const dist = analysis.value.sentimentDistribution || {}
   if (!Object.keys(dist).length) return null
-  return `${t.value.positive} ${dist.positive ?? 0}% · ${t.value.neutral} ${dist.neutral ?? 0}% · ${t.value.negative} ${dist.negative ?? 0}%`
+  const fmt = val => Number((Number(val) || 0).toFixed(1))
+  return `${t.value.positive} ${fmt(dist.positive)}% · ${t.value.neutral} ${fmt(dist.neutral)}% · ${t.value.negative} ${fmt(dist.negative)}%`
 })
 
 const categoryLabel = key => key === 'global' ? t.value.allCategories : (t.value.cats[key] || key)
