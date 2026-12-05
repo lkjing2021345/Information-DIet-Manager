@@ -293,6 +293,7 @@ const props = defineProps({
   tags: { type: Array, default: () => [] },
   themeColor: { type: String, default: '#38bdf8' },
   highlightedId: { type: [Number, String], default: null },
+  initialLens: { type: String, default: 'all' },
   resonanceMap: { type: Object, default: () => ({}) },
   resonanceLoadingId: { type: [Number, String], default: null },
   lang: { type: String, default: 'zh' },
@@ -319,7 +320,7 @@ watch(
   () => props.open,
   async isOpen => {
     if (isOpen) {
-      activeLens.value = 'all'
+      activeLens.value = props.initialLens || 'all'
       selectedTags.value = []
       showAllTags.value = false
       expandedResonanceId.value = null
@@ -327,6 +328,13 @@ watch(
       await nextTick()
       scrollToHighlighted()
     }
+  }
+)
+
+watch(
+  () => props.initialLens,
+  lens => {
+    if (props.open && lens) activeLens.value = lens
   }
 )
 

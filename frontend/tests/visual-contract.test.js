@@ -39,6 +39,7 @@ test('all modular Spatial Liquid Glass SFCs and optical stylesheets compile clea
     '../src/App.vue',
     '../src/components/AmbientParticleField.vue',
     '../src/components/CognitiveMetabolismStudio.vue',
+    '../src/components/DietNarrativeReceipt.vue',
     '../src/components/MindfulBreathingOverlay.vue',
     '../src/components/SpotlightModal.vue',
     '../src/components/PreferencesModal.vue',
@@ -55,6 +56,7 @@ test('App.vue orchestrates AmbientParticleField, topbar, Hero strip, and asymmet
 
   const allNodes = walk(root)
   assert.ok(allNodes.some(n => n.tag === 'AmbientParticleField'), 'Data-reactive ambient particle canvas must be mounted')
+  assert.ok(allNodes.some(n => n.tag === 'DietNarrativeReceipt'), 'Narrative diet receipt must be mounted')
   assert.ok(allNodes.some(n => n.tag === 'SpotlightModal'), 'Ctrl+K Spotlight command palette must be mounted')
   assert.ok(allNodes.some(n => n.tag === 'PreferencesModal'), 'Segmented preferences modal must be mounted')
   assert.ok(allNodes.some(n => n.tag === 'RecordsDrawer'), 'Right-side reading trace drawer must be mounted')

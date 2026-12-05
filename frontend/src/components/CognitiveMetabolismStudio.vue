@@ -105,16 +105,20 @@
               {{ lang === 'zh' ? '柱体高度反映各时段活跃度，翠绿亮芯代表长文精读占比' : 'Height shows hourly activity; jade core indicates sustained deep reading' }}
             </p>
           </div>
-          <span v-if="activePeakSlot" class="peak-tag">{{ activePeakSlot }}</span>
+          <span v-if="liveEqualizerReadout" class="peak-tag" :class="{ 'is-scrubbing': hoveredHour !== null }">
+            {{ liveEqualizerReadout }}
+          </span>
         </div>
 
-        <div class="equalizer-bars" role="list">
+        <div class="equalizer-bars" role="list" @mouseleave="hoveredHour = null">
           <div
             v-for="slot in normalizedHours"
             :key="slot.hour"
             role="listitem"
             class="eq-col"
+            :class="{ 'is-hovered': hoveredHour?.hour === slot.hour }"
             :title="slot.tooltip"
+            @mouseenter="hoveredHour = slot"
           >
             <div class="eq-track">
               <div
@@ -209,7 +213,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { ref, computed } from 'vue'
 import { DIET_MODES } from '../i18n/messages.js'
 import { safeHttpUrl, formatDwellDuration } from '../dashboard-data.js'
 
@@ -221,6 +225,8 @@ const props = defineProps({
 })
 
 defineEmits(['select-diet-mode', 'open-breathe', 'inspect-item'])
+
+const hoveredHour = ref(null)
 
 const dietModes = DIET_MODES
 const safeUrl = url => safeHttpUrl(url)
@@ -316,6 +322,11 @@ const activePeakSlot = computed(() => {
   if (!active.length) return ''
   const best = [...active].sort((a, b) => b.weight - a.weight)[0]
   return props.t.peakAtHour.replace('{h}', String(best.hour).padStart(2, '0'))
+})
+
+const liveEqualizerReadout = computed(() => {
+  if (hoveredHour.value) return hoveredHour.value.tooltip
+  return activePeakSlot.value
 })
 
 const serendipity = computed(() => props.metabolism?.serendipity || [])
@@ -473,12 +484,18 @@ const serendipity = computed(() => props.metabolism?.serendipity || [])
 .peak-tag {
   font-size: 0.74rem;
   font-weight: 560;
+  font-variant-numeric: tabular-nums;
   padding: 2px 10px;
   border-radius: 999px;
   color: var(--primary-color);
   background: color-mix(in srgb, var(--primary-color) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--primary-color) 30%, transparent);
   white-space: nowrap;
+  transition: border-color 0.16s ease, color 0.16s ease;
+}
+.peak-tag.is-scrubbing {
+  color: var(--text-primary);
+  border-color: var(--primary-color);
 }
 
 .equalizer-bars {
@@ -494,6 +511,11 @@ const serendipity = computed(() => props.metabolism?.serendipity || [])
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  cursor: pointer;
+}
+.eq-col.is-hovered .eq-track {
+  border-color: var(--primary-color);
+  transform: scaleX(1.16);
 }
 .eq-track {
   flex: 1;

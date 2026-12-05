@@ -153,13 +153,13 @@
             <span v-if="sentimentMixLabel" class="telemetry-chip">{{ sentimentMixLabel }}</span>
           </template>
           <span v-if="recordsUpdatedAt" class="snapshot-micro" data-testid="records-status">
-            {{ t.updated }} {{ formatTime(records.snapshotAt) }} · {{ recordsRefreshed ? t.recordsRefreshed : t.snapshotHint }}<span v-if="recordsError"> · {{ t.stale }}</span>
+            {{ t.updated }} {{ formatTime(records.snapshotAt) }}<template v-if="recordsRefreshed"> · {{ t.recordsRefreshed }}</template><span v-if="recordsError"> · {{ t.stale }}</span>
           </span>
         </div>
 
         <!-- Progressive Disclosure Provenance Drawer -->
         <div v-show="showProvenance" class="provenance-drawer" data-testid="provenance-panel">
-          <p>{{ t.recordLimit }} {{ t.analysisLimit }}</p>
+          <p>{{ t.recordLimit }} {{ t.snapshotHint }} {{ t.analysisLimit }}</p>
           <p v-if="analysis.generatedAt">{{ t.snapshot }} {{ formatTime(analysis.generatedAt) }}</p>
           <p v-if="analysis.window.from_ts != null">
             {{ t.window }} {{ formatZoneTime(analysis.window.from_ts, analysis.dateTimezone) }} — {{ formatZoneTime(analysis.window.to_ts, analysis.dateTimezone) }} ({{ analysis.dateTimezone }})
@@ -183,6 +183,27 @@
           @inspect-item="openRecords"
         />
       </section>
+
+      <!-- Option B: Narrative Information Diet Receipt & Actionable Triage Stubs -->
+      <DietNarrativeReceipt
+        :inert="drawerOpen"
+        :analysis="analysis"
+        :metabolism="metabolismData"
+        :records-items="records.items"
+        :topic-breakdown="topicBreakdown"
+        :active-category="category"
+        :active-topic-label="categoryLabel(category)"
+        :cross-bridge-count="activeCrossBridgeCount"
+        :echo-meta="echoFooterMeta"
+        :is-light-mode="settings.isLightMode"
+        :theme-color="settings.themeColor"
+        :window-days="analysisOptions.days"
+        :lang="lang"
+        :t="t"
+        @select-category="key => { category = key }"
+        @open-drawer-lens="({ lens, itemId }) => openRecords(itemId, lens)"
+        @spotlight-bridges="spotlightConstellationBridges"
+      />
 
       <!-- Asymmetric 12-Column Analytics Grid -->
       <main class="bento-grid dashboard-grid" :inert="drawerOpen" :aria-label="t.charts">
@@ -412,6 +433,7 @@
       :tags="recordTags"
       :theme-color="settings.themeColor"
       :highlighted-id="highlightedRecordId"
+      :initial-lens="requestedDrawerLens"
       :resonance-map="drawerResonanceMap"
       :resonance-loading-id="drawerResonanceLoadingId"
       :lang="lang"
@@ -436,6 +458,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } from
 import './styles/liquid-glass.css'
 import AmbientParticleField from './components/AmbientParticleField.vue'
 import CognitiveMetabolismStudio from './components/CognitiveMetabolismStudio.vue'
+import DietNarrativeReceipt from './components/DietNarrativeReceipt.vue'
 import MindfulBreathingOverlay from './components/MindfulBreathingOverlay.vue'
 import SpotlightModal from './components/SpotlightModal.vue'
 import PreferencesModal from './components/PreferencesModal.vue'
@@ -502,6 +525,7 @@ const showSpotlight = ref(false)
 const showProvenance = ref(false)
 const showBreathe = ref(false)
 const highlightedRecordId = ref(null)
+const requestedDrawerLens = ref('all')
 const metabolismData = ref(null)
 const constellationBridgeOnly = ref(false)
 const sentimentViewMode = ref('bar')
@@ -1283,18 +1307,25 @@ watch(drawerOpen, open => {
   }
 })
 
-async function openRecords(focusItemId = null) {
+async function openRecords(focusItemId = null, lens = 'all') {
   if (!connected.value || maintenance.value) return
   highlightedRecordId.value = focusItemId
+  requestedDrawerLens.value = typeof lens === 'string' && lens ? lens : 'all'
   showSettings.value = false; showSpotlight.value = false; drawerOpen.value = true
   await nextTick()
   recordsDialog.value?.focus()
   fetchRecords()
 }
 
+function spotlightConstellationBridges() {
+  constellationBridgeOnly.value = true
+  graphRef.value?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+}
+
 async function closeRecords() {
   drawerOpen.value = false
   highlightedRecordId.value = null
+  requestedDrawerLens.value = 'all'
   await nextTick()
   recordsButton.value?.focus()
 }
