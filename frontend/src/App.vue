@@ -13,9 +13,9 @@
       :agitation="cognitiveAgitation"
     />
 
-    <div class="spatial-stage">
+    <div class="spatial-stage" :class="{ 'is-curtain-blurred': showSpotlight }">
       <!-- Architectural Navigation Bar (open hairline, zero extra card chrome) -->
-      <header class="spatial-topbar tech-header" :inert="drawerOpen">
+      <header class="spatial-topbar tech-header" :inert="drawerOpen || showSpotlight">
         <div class="brand-cluster">
           <div class="prism-emblem" :style="{ '--emblem-accent': settings.themeColor }">
             <span class="prism-core"></span>
@@ -29,17 +29,19 @@
         <div class="topbar-actions">
           <button
             type="button"
-            class="glass-pill-btn spotlight-trigger"
+            class="apple-nav-search-btn"
             @click="showSpotlight = true"
+            :title="`${t.spotlightTitle} (Ctrl+K)`"
+            :aria-label="t.spotlightTitle"
             data-testid="spotlight-toggle"
           >
-            <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none">
+              <circle cx="11" cy="11" r="7.5"></circle>
+              <line x1="20.5" y1="20.5" x2="16.3" y2="16.3"></line>
             </svg>
-            <span>{{ t.spotlightTrigger }}</span>
+            <span class="nav-search-text">{{ t.spotlightTrigger }}</span>
             <span v-if="hasActiveFilters" class="filter-dot"></span>
-            <span class="kbd-hint">Ctrl K</span>
+            <span class="nav-search-shortcut">Ctrl K</span>
           </button>
 
           <div class="connection-capsule" :class="{ 'is-live': connected }">
@@ -230,9 +232,10 @@
       </main>
     </div>
 
-    <!-- Spotlight Command & Hybrid Search Palette (Ctrl+K / Cmd+K) -->
+    <!-- Apple-Style Top-Down Full-Bleed Search Curtain (Ctrl+K / Cmd+K) -->
     <SpotlightModal
       :open="showSpotlight"
+      :is-light-mode="settings.isLightMode"
       :connected="connected"
       :maintenance="maintenance"
       :records-loading="recordsLoading"
@@ -256,6 +259,7 @@
       @quick-run-analysis="runAnalysis"
       @quick-open-drawer="openRecords"
       @quick-open-prefs="showSettings = true"
+      @quick-unlock="activePrefTab = 'connection'; showSettings = true"
       @quick-reindex="reindexEmbeddings"
     />
 
@@ -1097,6 +1101,13 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 22px;
+  transition: filter 0.3s var(--spring-out), opacity 0.3s var(--spring-out);
+}
+.spatial-stage.is-curtain-blurred {
+  filter: blur(18px) saturate(135%);
+  opacity: 0.72;
+  pointer-events: none;
+  user-select: none;
 }
 
 /* Open Architectural Navigation Bar (no box-in-box pill container) */
@@ -1157,8 +1168,30 @@ onUnmounted(() => {
   gap: 10px;
 }
 
-.spotlight-trigger {
-  padding-right: 10px;
+.apple-nav-search-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+}
+.apple-nav-search-btn:hover {
+  color: var(--text-primary);
+  background: var(--glass-bg-subtle);
+  border-color: var(--hairline);
+}
+.nav-search-shortcut {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  opacity: 0.75;
 }
 .filter-dot {
   width: 6px;

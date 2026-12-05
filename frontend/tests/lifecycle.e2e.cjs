@@ -129,8 +129,15 @@ async function run() {
   await language.selectOption('zh');
   await settingsPanel.getByTestId('theme-toggle').click();
   await until(async () => await page.locator('.dashboard-container.light-mode').count() === 1, 'light mode');
+  await font.selectOption("'Segoe UI', 'Microsoft YaHei', sans-serif");
   await hideSettings();
   await page.screenshot({ path: path.join(artifacts, 'light-home.png'), fullPage: true });
+  await page.getByTestId('spotlight-toggle').click();
+  await spotlightModal.waitFor({ state: 'visible' });
+  await delay(360);
+  await page.screenshot({ path: path.join(artifacts, 'spotlight-light-curtain.png') });
+  await page.keyboard.press('Escape');
+  await spotlightModal.waitFor({ state: 'hidden' });
   await showSettings('appearance');
   await settingsPanel.getByTestId('theme-toggle').click();
   await until(async () => await page.locator('.dashboard-container.light-mode').count() === 0, 'dark mode');

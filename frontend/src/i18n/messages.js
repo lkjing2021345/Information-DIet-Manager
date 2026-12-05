@@ -25,14 +25,17 @@ export const DIET_MODES = [
 export const MESSAGES = {
   zh: {
     brandSubtitle: '本地认知与阅读节律记录',
-    spotlightTrigger: '搜索与指令',
-    spotlightTitle: '检索归档与快捷动作',
-    spotlightHint: '输入关键词、中英概念或精确片段检索本地归档，支持跨语言语义匹配。',
-    quickActionsTitle: '快捷动作',
+    spotlightTrigger: '搜索',
+    spotlightTitle: '搜索本地归档与快捷指令',
+    spotlightHint: '输入关键词、精确片段或跨语言概念，按回车检索',
+    quickActionsTitle: '快捷指令',
+    searchResultsTitle: '检索结果',
+    cmdUnlockSession: '解锁本机服务会话',
     cmdRunAnalysis: '运行认知快照分析',
     cmdOpenDrawer: '查看已保存阅读足迹',
     cmdOpenPrefs: '打开偏好与数据管理',
     cmdReindex: '同步 256 维语义向量',
+    requiresUnlockNote: '需解锁',
 
     prefTitle: '偏好设置',
     prefTabs: {
@@ -121,9 +124,9 @@ export const MESSAGES = {
 
     dataManagement: '备份、恢复与清理',
     searchLabel: '归档检索',
-    searchPlaceholder: '搜索标题、网址、正文摘要或跨语言主题…',
+    searchPlaceholder: '搜索本地归档',
     searchModeLabel: '匹配方式',
-    searchModes: { snapshot: '精确筛选', hybrid: '混合语义检索', semantic: '256 维向量相似', fts: '全文关键词' },
+    searchModes: { snapshot: '精确筛选', hybrid: '智能混合', semantic: '语义相近', fts: '全文匹配' },
     sourceFilterLabel: '记录来源',
     allSources: '全部来源',
     filterBtn: '开始检索',
@@ -265,14 +268,17 @@ export const MESSAGES = {
   },
   en: {
     brandSubtitle: 'Local reading archive & attention rhythm',
-    spotlightTrigger: 'Search & actions',
-    spotlightTitle: 'Search archive & run commands',
-    spotlightHint: 'Search titles, URLs, bilingual concepts, or exact phrases across your local archive.',
-    quickActionsTitle: 'Actions',
+    spotlightTrigger: 'Search',
+    spotlightTitle: 'Search local archive & quick links',
+    spotlightHint: 'Type keywords, exact phrases, or cross-lingual concepts and press Return',
+    quickActionsTitle: 'Quick Links',
+    searchResultsTitle: 'Search Results',
+    cmdUnlockSession: 'Unlock local service session',
     cmdRunAnalysis: 'Generate snapshot statistics',
     cmdOpenDrawer: 'Open reading trace drawer',
     cmdOpenPrefs: 'Open preferences & data vault',
     cmdReindex: 'Rebuild 256-d semantic vectors',
+    requiresUnlockNote: 'Locked',
 
     prefTitle: 'Preferences',
     prefTabs: {
@@ -361,9 +367,9 @@ export const MESSAGES = {
 
     dataManagement: 'Backup, restore & wipe',
     searchLabel: 'Archive search',
-    searchPlaceholder: 'Search titles, URLs, bilingual topics, or exact substrings…',
+    searchPlaceholder: 'Search local archive',
     searchModeLabel: 'Match mode',
-    searchModes: { snapshot: 'Exact filter', hybrid: 'Hybrid semantic', semantic: '256-d vector', fts: 'Full-text BM25' },
+    searchModes: { snapshot: 'Exact filter', hybrid: 'Smart hybrid', semantic: 'Semantic match', fts: 'Full text' },
     sourceFilterLabel: 'Source',
     allSources: 'All sources',
     filterBtn: 'Search',
