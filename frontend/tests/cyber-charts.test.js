@@ -175,3 +175,50 @@ test('256-d semantic constellation focuses on drilled category stars and bridges
   assert.deepEqual(missing.graph.series, [])
   assert.equal(missing.graph.graphic[0].style.text, labels.missingMetric)
 })
+
+test('dual-ring dwell halo, bridge-only spotlight, adaptive echo ceiling, and spectrum bars preserve strict gaps', () => {
+  const analysis = ready()
+  analysis.counts = { learning: 2, tools: 1, entertainment: 1 }
+  const constellation = {
+    nodes: [
+      { id: 1, title: 'SQLite WAL', category: 'learning', x: -0.6, y: 0.4, dwell_ms: 300000 },
+      { id: 2, title: 'Rust Async', category: 'learning', x: -0.5, y: 0.3, dwell_ms: 180000 },
+      { id: 3, title: 'CLI Regex', category: 'tools', x: 0.2, y: 0.1, dwell_ms: 90000 },
+      { id: 4, title: 'Funny Clip', category: 'entertainment', x: 0.8, y: -0.6, dwell_ms: 8000 },
+    ],
+    edges: [
+      { source: 1, target: 2, similarity: 0.88, bridge: false },
+      { source: 2, target: 3, similarity: 0.72, bridge: true },
+    ],
+  }
+  const charts = buildCyberChartOptions({
+    analysis,
+    category: 'global',
+    settings,
+    labels,
+    constellation,
+    bridgeOnly: true,
+    sentimentMode: 'bar',
+  })
+
+  // 1. Concentric inner page-count ring + outer active-dwell ring
+  assert.equal(charts.pie.series.length, 2)
+  assert.deepEqual(charts.pie.series[0].radius, ['45%', '75%'])
+  assert.deepEqual(charts.pie.series[1].radius, ['80%', '86%'])
+
+  // 2. Bridge spotlight highlights cross-category bridge endpoints (2 & 3) and dims isolated nodes (1 & 4)
+  const starById = Object.fromEntries(charts.graph.series[0].data.map(n => [n.itemId, n]))
+  assert.equal(starById[2].itemStyle.opacity, 1)
+  assert.equal(starById[3].itemStyle.opacity, 1)
+  assert.ok(starById[1].itemStyle.opacity < 0.2)
+  assert.ok(starById[4].itemStyle.opacity < 0.2)
+
+  // 3. Adaptive repetition ceiling calibrates to 50% when max repeat <= 38%, with 35% echo alert line
+  assert.equal(charts.repetition.yAxis.max, 50)
+  assert.equal(charts.repetition.series[0].markLine.data[0].yAxis, 35)
+
+  // 4. Stacked spectrum bar mode retains exact null gaps without fabricating zero bars
+  assert.equal(charts.sentiment.series.length, 3)
+  assert.ok(charts.sentiment.series.every(s => s.type === 'bar' && s.stack === 'affect-spectrum'))
+  assert.deepEqual(charts.sentiment.series[0].data, [100, null, 0])
+})
