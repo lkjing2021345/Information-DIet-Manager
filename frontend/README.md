@@ -1,42 +1,49 @@
-# Information Diet Manager 前端
+# Information Diet Manager 前端（Spatial Liquid Glass 架构）
 
-Vue 3 + Vite + ECharts。界面区分实时保存记录与手动运行的实验分析，并通过管理密钥访问本机服务。
+基于 **Vue 3.5 + Vite 8 + ECharts 6** 构建的本地认知代谢与信息饮食工作台。严格区分实测阅读记录/停留指标与按需运行的实验性统计，管理密钥仅驻留当前页面内存。
 
-## 启动
+## 核心界面与组件架构
 
-先启动项目根目录 README 中的本地后端，再在本目录运行：
+```text
+src/
+├── App.vue                                  # 主舞台编排、快捷键监听与会话生命周期
+├── styles/liquid-glass.css                  # Apple visionOS 级三层折射高光毛玻璃与鼠标聚光灯材质系统
+├── i18n/messages.js                         # 中英双语词条、光学色板与四种认知饮食处方定义
+├── components/
+│   ├── AmbientParticleField.vue             # 60fps 数据驱动生物节律极光与景深微粒流（失焦/省电自动休眠）
+│   ├── CognitiveMetabolismStudio.vue        # 认知代谢同心三环、24H 昼夜节律光谱、饮食处方船坞与历史遗珠胶囊
+│   ├── DietNarrativeReceipt.vue             # 动态信息饮食回执、4 栏可点击行动磁贴与本地分享签导出
+│   ├── SpotlightModal.vue                   # Ctrl+K / ⌘K 全局光学检索（快照/RRF 混合/256d 向量/BM25）与快捷指令中心
+│   ├── PreferencesModal.vue                 # 四栏偏好设置（连接与 PKCE 握手 · 外观光学 · 引擎遥测 · 数据保险箱）
+│   └── RecordsDrawer.vue                    # 右侧阅读足迹滑出抽屉（焦点约束、阅读时长/完读率徽章与快照游标分页）
+├── cyber-charts.js                          # 非对称 Bento 四图引擎（含 256 维 PCA 真实语义星云投影与跨界星桥）
+├── dashboard-data.js                        # 严格响应校验、时区对齐与缺失值保护适配器
+└── local-api.js                             # 仅回环地址、内存态 Bearer 鉴权与桌面一次性免密兑换客户端
+```
+
+## 启动方式
+
+推荐直接使用根目录的一体化桌面启动器（`python scripts/run_desktop.py` 或 `Start-IDM-Desktop.bat`），支持自动编译前端与一次性免密内存解锁。
+
+独立前端开发调试：
 
 ```powershell
 npm ci
 npm run dev -- --host 127.0.0.1 --strictPort
 ```
 
-默认 API 地址为 `http://127.0.0.1:8000`，只允许回环地址。需要修改时，将 `.env.example` 复制为 `.env.local` 并修改 `VITE_API_BASE_URL`，然后重启 Vite。该地址会进入前端构建结果，不应包含密钥。后端默认只允许界面的 HTTP 5173/4173 来源；更改前端端口须同步配置 `IDM_FRONTEND_ORIGINS`。
+## 数据诚实性与交互原则
 
-点击右上角齿轮，在原设置面板的“连接本机服务”中填入后端启动时提示的私有文件里的 `admin_token` 并连接；采集密钥不能解锁管理界面。管理密钥只在页面内存中保存，刷新需重连。断开或服务拒绝认证时清空界面，丢弃在途旧响应。请求不发送 Cookie、不跟随重定向，客户端超时为 30 秒；超时并不意味着服务端操作已撤销。
+- **零伪造指标**：未采集到阅读停留流水时，代谢环诚实显示待采集状态；缺失日度观测保留真实空缺（`connectNulls: false`），合法 `0%` 原样保留。
+- **渐进式披露**：首屏呈现高信噪比认知脉搏与代谢三环；完整样本覆盖率、时间窗边界与统计口径通过 `ⓘ 口径与溯源` 按需展开。
+- **安全隔离**：`admin_token` 不写入 `localStorage`、`sessionStorage`、Cookie 或 URL；断开连接或收到 `401` 时立即中止在途请求并清空私有视图。
 
-## 行为
-
-- 外观以 `4d0bcd9` 为基线，保留科技风渐变、玻璃卡片、动效、四图布局和右侧抽屉。接口完善不得变成页面重设计。
-- 保存记录来自 `/items`，每页 50 条；设置和右侧抽屉均关闭时每 30 秒刷新首页，抽屉中显式加载更多。后台旧响应不会覆盖正在操作的列表。
-- 分析仅在点击按钮时请求 `/dashboard/visualization?days=7&force=true`，绕过后端缓存；开始新请求立即清空旧图表。
-- 显示尚未运行、进行中、空数据、样本不足、不可用、失败、请求错误、成功快照等不同状态。
-- 日期按响应中的 UTC 窗口对齐；缺失指标保留空值；合法的 0% 不用默认比例替换。
-- 分类来自同一次分析，工具和购物分别显示。分类筛选只作用于实验趋势，不筛选原始记录。
-- 原始记录没有逐条情感、访问次数和缓存状态，界面不会补造。
-- 环形分类、力导向统计结构、相似比例趋势和情感标签趋势保持原来的位置与风格。结构图使用本次分类计数或实际日期比例，不代表语义关系、浏览路径或诊断。
-- 原设置保留中英文、深浅主题、高亮色和四种字体；右侧抽屉支持 Escape、关闭按钮、遮罩关闭、键盘焦点约束和返回入口。
-- 密钥连接、刷新记录、页面记录备份、逐条/全部删除、替换恢复全部位于原设置面板；首页与抽屉不新增管理卡片或删除按钮。逐条删除从已加载的真实记录中选择；更多记录需先在抽屉加载。破坏性操作需要界面确认。请先暂停扩展、清空待同步队列，并妥善保管明文备份。备份范围和恢复约束见根 README。
-
-## 验证
+## 验证命令
 
 ```powershell
 npm test
 npm run build
-# 先完成根 README 中扩展测试依赖和浏览器安装，并设置 IDM_TEST_PYTHON
+# 设置隔离 Python 解释器后运行真实 Chromium 端到端测试：
+$env:IDM_TEST_PYTHON = (Resolve-Path ..\.venv\Scripts\python.exe).Path
 npm run test:e2e
 ```
-
-`tests/dashboard-data.test.js` 验证比例、日期缺口、状态替换、分类、分页和链接协议；`tests/local-api.test.js` 验证密钥范围、会话失效、跨域和请求边界；`tests/cyber-charts.test.js` 验证四图真实数据映射；`tests/visual-contract.test.js` 保护原外观结构和关键样式。
-
-`tests/lifecycle.e2e.cjs` 连接真实临时 FastAPI、SQLite 与前端生产构建，验证设置入口、主题、右侧抽屉、真实分页、配对、备份、删除、恢复和会话失效。所有测试使用合成记录和独立浏览器，不是模型推理或跨设备像素一致性验收。外观恢复与本轮结果见 [恢复说明](../docs/ui-restoration-2026-09-26.md)，第三轮权限与恢复说明见 [历史报告](../docs/round-3-improvements.md)。

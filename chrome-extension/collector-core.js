@@ -7,7 +7,50 @@ globalThis.IDMCollector = (() => {
     enabled: false, endpoint: 'http://127.0.0.1:8000/collect',
     apiToken: '',
     flushIntervalMinutes: 1, maxQueueSize: 300, minTextLength: 80,
+    ambientNudge: true,
+    smartFilter: true,
+    localDietMode: 'sync',
     blockedDomains: ['localhost', '127.0.0.1', '::1'],
+  });
+  const VALID_LOCAL_MODES = new Set(['sync', 'balanced', 'deep_work', 'exploration', 'detox']);
+  const SEARCH_HOST_RE = /^(www\.)?(google\.[a-z.]+|bing\.com|baidu\.com|duckduckgo\.com|sogou\.com|so\.com|yandex\.[a-z.]+)$|^(cn\.bing\.com|m\.baidu\.com|wap\.baidu\.com|search\.yahoo\.com|search\.bilibili\.com|s\.weibo\.com|s\.taobao\.com|search\.jd\.com|scholar\.google\.[a-z.]+)$/i;
+  const PORTAL_FEED_HOSTS = new Set([
+    'bilibili.com', 'www.bilibili.com', 'youtube.com', 'www.youtube.com',
+    'zhihu.com', 'www.zhihu.com', 'weibo.com', 'www.weibo.com',
+    'x.com', 'twitter.com', 'xiaohongshu.com', 'www.xiaohongshu.com',
+    'douyin.com', 'www.douyin.com', 'taobao.com', 'www.taobao.com', 'jd.com', 'www.jd.com',
+  ]);
+  const UTILITY_PATH_RE = /^\/(login|signin|sign-in|signup|sign-up|logout|oauth|authorize|sso|cas|cart|checkout|pay|payment|passport|account\/login)(\/|$)/i;
+
+  function isNoiseUrl(value) {
+    try {
+      const url = new URL(value);
+      const host = url.hostname.toLowerCase().replace(/\.$/, '');
+      const path = url.pathname || '/';
+      if (UTILITY_PATH_RE.test(path)) return true;
+      if (SEARCH_HOST_RE.test(host)) {
+        if (path === '/' || /^\/(search|s|web|results|scholar)(\/|$)/i.test(path)
+          || url.searchParams.has('q') || url.searchParams.has('wd')
+          || url.searchParams.has('word') || url.searchParams.has('keyword')) {
+          return true;
+        }
+      }
+      if (/^\/search(\/|$)/i.test(path) && (url.searchParams.has('q') || url.searchParams.has('wd') || url.searchParams.has('keyword') || url.searchParams.has('query'))) {
+        return true;
+      }
+      if (PORTAL_FEED_HOSTS.has(host) && (path === '/' || /^\/(home|explore|hot|feed)\/?$/i.test(path))) {
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+  const LOCAL_MODE_RESTRICTED = Object.freeze({
+    balanced: [],
+    deep_work: ['ent', 'soc'],
+    exploration: [],
+    detox: ['ent', 'soc', 'news'],
   });
   const PRIVATE_PARAMS = /^(access_token|refresh_token|id_token|token|code|auth|authorization|password|passwd|api_key|apikey|key|session|sessionid|sid)$/i;
   const clone = value => structuredClone(value);
@@ -36,7 +79,12 @@ globalThis.IDMCollector = (() => {
       if (!Object.hasOwn(DEFAULT_SETTINGS, key)) throw failure('invalid_settings');
       result[key] = clone(patch[key]);
     }
-    if (typeof result.enabled !== 'boolean') throw failure('invalid_settings');
+    if (typeof result.enabled !== 'boolean' || typeof result.ambientNudge !== 'boolean' || typeof result.smartFilter !== 'boolean') {
+      throw failure('invalid_settings');
+    }
+    if (typeof result.localDietMode !== 'string' || !VALID_LOCAL_MODES.has(result.localDietMode)) {
+      throw failure('invalid_settings');
+    }
     result.endpoint = endpoint(result.endpoint);
     if (typeof result.apiToken !== 'string' || (result.apiToken && !/^[A-Za-z0-9_-]{43,128}$/.test(result.apiToken))) throw failure('invalid_token');
     for (const [key, min, max] of [['flushIntervalMinutes', 1, 30], ['maxQueueSize', 1, 1000], ['minTextLength', 20, 500]]) {
@@ -57,7 +105,9 @@ globalThis.IDMCollector = (() => {
       const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
       if (['localhost', '0.0.0.0', '::1'].includes(host) || host.endsWith('.localhost')
         || /^127\./.test(host) || /^::ffff:7f[0-9a-f]{2}:/.test(host)) return false;
-      return !settings.blockedDomains.some(domain => host === domain || host.endsWith('.' + domain));
+      if (settings.blockedDomains.some(domain => host === domain || host.endsWith('.' + domain))) return false;
+      if (settings.smartFilter !== false && isNoiseUrl(url.href)) return false;
+      return true;
     } catch { return false; }
   }
   function normalizeItem(raw, version = 'unknown') {
@@ -78,9 +128,20 @@ globalThis.IDMCollector = (() => {
     return data && ['inserted', 'duplicates', 'failed'].every(key => Number.isInteger(data[key]) && data[key] >= 0)
       && data.failed === 0 && data.inserted + data.duplicates === 1;
   }
+  function toBase64Url(bytes) {
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  async function sha256Hex(input) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
   function createCollector({ storage, fetchImpl, clock = Date.now, uuid = () => crypto.randomUUID(),
     random = Math.random, requestTimeoutMs = 10000, batchLimit = 20, batchBudgetMs = 20000, version = 'unknown' }) {
-    let serial = Promise.resolve(), flight = null, generation = 0, controller = null;
+    let serial = Promise.resolve(), flight = null, generation = 0, controller = null, pendingPairing = null;
+    let recentVisits = [], snoozedUntil = 0, cachedPulse = { mode: 'balanced', restrictedChannels: [], fetchedAt: 0 };
     function exclusive(task) {
       const result = serial.then(task);
       serial = result.catch(() => {});
@@ -129,6 +190,14 @@ globalThis.IDMCollector = (() => {
     function mutate(action) {
       return exclusive(async () => { const state = await load(); const result = action(state); await storage.set({ [STATE_KEY]: state }); return clone(result); });
     }
+    function mutateIf(action) {
+      return exclusive(async () => {
+        const state = await load();
+        const outcome = action(state);
+        if (outcome.persist) await storage.set({ [STATE_KEY]: state });
+        return clone(outcome.value);
+      });
+    }
     function cancel() { generation++; controller?.abort(); }
     async function settings() { return exclusive(async () => clone((await load()).settings)); }
     async function updateSettings(patch) {
@@ -168,8 +237,13 @@ globalThis.IDMCollector = (() => {
     async function status() {
       return exclusive(async () => {
         const state = await load();
+        const localMode = state.settings.localDietMode || 'sync';
         return clone({ enabled: state.settings.enabled, endpoint: state.settings.endpoint, queueSize: state.queue.length,
           paired: Boolean(state.settings.apiToken),
+          smartFilter: state.settings.smartFilter !== false,
+          localDietMode: localMode,
+          serverDietMode: cachedPulse.mode,
+          activeDietMode: localMode !== 'sync' ? localMode : cachedPulse.mode,
           blockedCount: state.queue.filter(item => item.blocked).length,
           retryCount: state.queue.filter(item => !item.blocked && item.attempts > 0).length,
           nextRetryAt: state.queue.some(item => !item.blocked)
@@ -180,17 +254,19 @@ globalThis.IDMCollector = (() => {
     async function performFlush(force) {
       const startedAt = clock(), epoch = generation, attempted = new Set();
       const result = { ok: true, inserted: 0, duplicates: 0, failed: 0, attempted: 0, cancelled: false };
-      await mutate(state => { state.stats.lastFlushAt = clock(); return null; });
+      let markedFlushAt = false;
       while (result.attempted < batchLimit && clock() - startedAt < batchBudgetMs) {
-        const candidate = await mutate(state => {
-          if (epoch !== generation || !state.settings.enabled || !state.settings.apiToken) return null;
+        const candidate = await mutateIf(state => {
+          let persist = false;
+          if (!markedFlushAt) { state.stats.lastFlushAt = startedAt; markedFlushAt = true; persist = true; }
+          if (epoch !== generation || !state.settings.enabled || !state.settings.apiToken) return { persist, value: null };
           endpoint(state.settings.endpoint);
           const entry = state.queue.find(item => !item.blocked && (force || item.nextAttemptAt <= clock()) && !attempted.has(item.id));
-          if (!entry) return null;
+          if (!entry) return { persist, value: null };
           entry.attempts++;
           const delay = Math.min(3600000, 5000 * 2 ** Math.min(entry.attempts - 1, 10));
           entry.nextAttemptAt = clock() + delay + Math.floor(random() * delay * 0.2);
-          return { entry, endpoint: state.settings.endpoint, apiToken: state.settings.apiToken };
+          return { persist: true, value: { entry, endpoint: state.settings.endpoint, apiToken: state.settings.apiToken } };
         });
         if (!candidate || epoch !== generation) break;
         attempted.add(candidate.entry.id); result.attempted++;
@@ -252,8 +328,197 @@ globalThis.IDMCollector = (() => {
       flight = performFlush(force).finally(() => { flight = null; });
       return flight;
     }
-    return { initialize: () => exclusive(load), settings, updateSettings, enqueue, clear, retryBlocked, status, flush };
+    async function recordVisit(raw) {
+      const state = await exclusive(load);
+      if (!state.settings.enabled) return { ok: false, reason: 'disabled' };
+      if (!state.settings.apiToken) return { ok: false, reason: 'not_paired' };
+      let url, targetUrl;
+      try {
+        url = normalizeUrl(raw?.url);
+        const parsed = new URL(endpoint(state.settings.endpoint));
+        parsed.pathname = '/collect/visit';
+        targetUrl = parsed.href;
+      } catch {
+        return { ok: false, reason: 'invalid_url' };
+      }
+      if (!allowedUrl(url, state.settings)) return { ok: false, reason: 'filtered' };
+      const visitedAt = raw?.visitedAt, activeDwellMs = raw?.activeDwellMs;
+      if (!Number.isSafeInteger(visitedAt) || visitedAt < 0 || visitedAt > 253402300799999) return { ok: false, reason: 'invalid_record' };
+      if (!Number.isSafeInteger(activeDwellMs) || activeDwellMs < 1 || activeDwellMs > 86400000) return { ok: false, reason: 'invalid_record' };
+      const scroll = raw?.maxScrollPct == null ? null : (Number.isSafeInteger(raw.maxScrollPct) ? Math.max(0, Math.min(100, raw.maxScrollPct)) : null);
+      const now = clock();
+      recentVisits = recentVisits.filter(v => now - v.at <= 600000 && v.visitedAt !== visitedAt);
+      recentVisits.push({ visitedAt, at: now, dwellMs: activeDwellMs });
+      if (recentVisits.length > 30) recentVisits = recentVisits.slice(-30);
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.settings.apiToken },
+          body: JSON.stringify({ url, visited_at: visitedAt, active_dwell_ms: activeDwellMs, max_scroll_pct: scroll }),
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ac.signal,
+        });
+        return { ok: res.ok, reason: res.ok ? 'recorded' : `http_${res.status}` };
+      } catch {
+        return { ok: false, reason: 'network_error' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    function pairingStatus() {
+      if (!pendingPairing || clock() > pendingPairing.expiresAt) {
+        pendingPairing = null;
+        return { pending: false, verificationCode: null };
+      }
+      return { pending: true, verificationCode: pendingPairing.verificationCode };
+    }
+    async function requestPairing(customEndpoint) {
+      const state = await exclusive(load);
+      let collectHref, baseUrl;
+      try {
+        collectHref = endpoint(customEndpoint || state.settings.endpoint);
+        baseUrl = new URL(collectHref).origin;
+      } catch {
+        return { ok: false, reason: 'invalid_endpoint' };
+      }
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      const codeVerifier = toBase64Url(bytes);
+      const codeChallenge = await sha256Hex(codeVerifier);
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(baseUrl + '/pair/request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ client_name: 'IDM Chrome Extension', code_challenge: codeChallenge }),
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ac.signal,
+        });
+        if (!res.ok) return { ok: false, reason: `http_${res.status}` };
+        const data = await res.text().then(raw => JSON.parse(raw)).catch(() => null);
+        if (!data || typeof data.request_id !== 'string' || typeof data.verification_code !== 'string') {
+          return { ok: false, reason: 'invalid_ack' };
+        }
+        const ttlMs = (Number.isInteger(data.expires_in) ? data.expires_in : 120) * 1000;
+        pendingPairing = {
+          requestId: data.request_id,
+          codeVerifier,
+          verificationCode: data.verification_code,
+          baseUrl,
+          collectHref,
+          expiresAt: clock() + ttlMs,
+        };
+        return { ok: true, status: 'pending', verificationCode: data.verification_code };
+      } catch {
+        return { ok: false, reason: 'network_error' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    async function pollPairing() {
+      if (!pendingPairing || clock() > pendingPairing.expiresAt) {
+        pendingPairing = null;
+        return { ok: false, reason: 'pairing_expired' };
+      }
+      const current = { ...pendingPairing };
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(current.baseUrl + '/pair/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_id: current.requestId, code_verifier: current.codeVerifier }),
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ac.signal,
+        });
+        if (!res.ok) {
+          pendingPairing = null;
+          return { ok: false, reason: `http_${res.status}` };
+        }
+        const data = await res.text().then(raw => JSON.parse(raw)).catch(() => null);
+        if (!data || typeof data.status !== 'string') return { ok: false, reason: 'invalid_ack' };
+        if (data.status === 'pending') {
+          return { ok: true, status: 'pending', verificationCode: current.verificationCode };
+        }
+        pendingPairing = null;
+        if (data.status === 'approved' && typeof data.collector_token === 'string' && /^[A-Za-z0-9_-]{43,128}$/.test(data.collector_token)) {
+          const settings = await updateSettings({ endpoint: current.collectHref, apiToken: data.collector_token });
+          return { ok: true, status: 'approved', settings };
+        }
+        return { ok: false, reason: data.status === 'rejected' ? 'pairing_rejected' : 'pairing_expired' };
+      } catch {
+        return { ok: false, reason: 'network_error' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    async function evaluateNudge(raw) {
+      const state = await exclusive(load);
+      const now = clock();
+      if (!state.settings.enabled || !state.settings.ambientNudge || now < snoozedUntil) {
+        return { ok: true, show: false };
+      }
+      const channel = typeof raw?.channel === 'string' ? raw.channel.trim().toLowerCase() : 'web';
+      if (state.settings.apiToken && now - cachedPulse.fetchedAt > 25000) {
+        try {
+          const baseOrigin = new URL(state.settings.endpoint).origin;
+          const ac = new AbortController();
+          const t = setTimeout(() => ac.abort(), Math.min(2500, requestTimeoutMs));
+          try {
+            const res = await fetchImpl(baseOrigin + '/diet/pulse', {
+              method: 'GET',
+              headers: { 'Authorization': 'Bearer ' + state.settings.apiToken },
+              redirect: 'error',
+              credentials: 'omit',
+              signal: ac.signal,
+            });
+            if (res.ok) {
+              const pulse = await res.text().then(txt => JSON.parse(txt)).catch(() => null);
+              if (pulse && typeof pulse.mode === 'string') {
+                cachedPulse = {
+                  mode: pulse.mode,
+                  restrictedChannels: Array.isArray(pulse.targets?.restricted_channels) ? pulse.targets.restricted_channels : [],
+                  fetchedAt: now,
+                };
+              }
+            }
+          } finally {
+            clearTimeout(t);
+          }
+        } catch { /* Offline or unreachable local service: skip diet pulse silently */ }
+      }
+      const localMode = state.settings.localDietMode || 'sync';
+      const effectiveMode = localMode !== 'sync' ? localMode : cachedPulse.mode;
+      const effectiveRestricted = localMode !== 'sync'
+        ? (LOCAL_MODE_RESTRICTED[effectiveMode] || [])
+        : cachedPulse.restrictedChannels;
+      if (effectiveRestricted.includes(channel)) {
+        return { ok: true, show: true, kind: 'diet_drift', mode: effectiveMode, channel };
+      }
+      recentVisits = recentVisits.filter(v => now - v.at <= 600000);
+      const shallowCount = recentVisits.filter(v => v.dwellMs > 0 && v.dwellMs < 15000).length;
+      if (shallowCount >= 4) {
+        return { ok: true, show: true, kind: 'rapid_switch', count: shallowCount };
+      }
+      return { ok: true, show: false };
+    }
+    function snoozeNudge(minutes = 25) {
+      const mins = Math.max(1, Math.min(180, Number(minutes) || 25));
+      snoozedUntil = clock() + mins * 60000;
+      return { ok: true, snoozedUntil };
+    }
+    return {
+      initialize: () => exclusive(load),
+      settings, updateSettings, enqueue, clear, retryBlocked, status, flush, recordVisit,
+      pairingStatus, requestPairing, pollPairing, evaluateNudge, snoozeNudge,
+    };
   }
-  return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, acknowledgement, createCollector };
+  return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, isNoiseUrl, acknowledgement, createCollector };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.IDMCollector;

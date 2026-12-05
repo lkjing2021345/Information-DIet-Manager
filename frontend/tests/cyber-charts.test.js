@@ -114,3 +114,111 @@ test('return-to-global invokes the provided selection callback without inventing
   assert.deepEqual(selected, ['global'])
   assert.equal(JSON.stringify(state), before)
 })
+
+test('256-d semantic constellation illuminates global graph when ready and clears when non-ready', () => {
+  const constellation = {
+    nodes: [
+      { id: 1, title: 'SQLite WAL', channel: 'edu', x: -0.6, y: 0.4, dwell_ms: 120000 },
+      { id: 2, title: '数据库索引', channel: 'edu', x: -0.5, y: 0.35, dwell_ms: 60000 },
+      { id: 3, title: 'Macro Policy', channel: 'news', x: 0.8, y: -0.5, dwell_ms: 15000 },
+    ],
+    edges: [{ source: 1, target: 2, similarity: 0.82, bridge: true }],
+  }
+  const live = buildCyberChartOptions({ analysis: ready(), category: 'global', settings, labels, constellation })
+  assert.equal(live.graph.series[0].layout, 'none')
+  assert.equal(live.graph.series[0].data.length, 3)
+  assert.equal(live.graph.series[0].links[0].lineStyle.type, 'dashed')
+
+  const cleared = buildCyberChartOptions({ analysis: emptyAnalysis(), category: 'global', settings, labels, constellation })
+  assert.deepEqual(cleared.graph.series, [])
+})
+
+test('256-d semantic constellation focuses on drilled category stars and bridges instead of reverting to spider', () => {
+  const analysis = ready()
+  analysis.counts = { learning: 2, tools: 1, news: 1, other: 0 }
+  const constellation = {
+    nodes: [
+      { id: 1, title: 'SQLite WAL', category: 'learning', channel: 'edu', x: -0.6, y: 0.4, dwell_ms: 120000 },
+      { id: 2, title: 'Rust Async', category: 'learning', channel: 'edu', x: -0.5, y: 0.35, dwell_ms: 60000 },
+      { id: 3, title: 'CLI Benchmark', category: 'tools', channel: 'other', x: -0.2, y: 0.1, dwell_ms: 45000 },
+      { id: 4, title: 'Macro Policy', category: 'news', channel: 'news', x: 0.8, y: -0.5, dwell_ms: 15000 },
+    ],
+    edges: [
+      { source: 1, target: 2, similarity: 0.88, bridge: false },
+      { source: 2, target: 3, similarity: 0.74, bridge: true },
+      { source: 3, target: 4, similarity: 0.41, bridge: true },
+    ],
+  }
+  const focused = buildCyberChartOptions({ analysis, category: 'learning', settings, labels, constellation })
+  const series = focused.graph.series[0]
+  assert.equal(series.layout, 'none')
+  assert.equal(series.labelLayout.hideOverlap, true)
+  assert.equal(series.data.length, 4)
+
+  const byId = Object.fromEntries(series.data.map(n => [n.itemId, n]))
+  assert.equal(byId[1].itemStyle.opacity, 1)
+  assert.equal(byId[1].label.show, true)
+  assert.equal(byId[2].itemStyle.opacity, 1)
+  // Direct cross-domain bridge neighbor (tools) stays semi-illuminated
+  assert.ok(byId[3].itemStyle.opacity > 0.5 && byId[3].itemStyle.opacity < 0.7)
+  assert.equal(byId[3].label.show, false)
+  // Unconnected background star (news) dims into subtle context starfield
+  assert.ok(byId[4].itemStyle.opacity < 0.2)
+  assert.equal(byId[4].label.show, false)
+
+  // Intra-category edge is solid; cross-category bridge is dashed
+  assert.equal(series.links[0].lineStyle.type, 'solid')
+  assert.equal(series.links[1].lineStyle.type, 'dashed')
+
+  // Zero-count missing category still clears to missingMetric (never fabricates metrics)
+  const missing = buildCyberChartOptions({ analysis, category: 'other', settings, labels, constellation })
+  assert.deepEqual(missing.graph.series, [])
+  assert.equal(missing.graph.graphic[0].style.text, labels.missingMetric)
+})
+
+test('dual-ring dwell halo, bridge-only spotlight, adaptive echo ceiling, and spectrum bars preserve strict gaps', () => {
+  const analysis = ready()
+  analysis.counts = { learning: 2, tools: 1, entertainment: 1 }
+  const constellation = {
+    nodes: [
+      { id: 1, title: 'SQLite WAL', category: 'learning', x: -0.6, y: 0.4, dwell_ms: 300000 },
+      { id: 2, title: 'Rust Async', category: 'learning', x: -0.5, y: 0.3, dwell_ms: 180000 },
+      { id: 3, title: 'CLI Regex', category: 'tools', x: 0.2, y: 0.1, dwell_ms: 90000 },
+      { id: 4, title: 'Funny Clip', category: 'entertainment', x: 0.8, y: -0.6, dwell_ms: 8000 },
+    ],
+    edges: [
+      { source: 1, target: 2, similarity: 0.88, bridge: false },
+      { source: 2, target: 3, similarity: 0.72, bridge: true },
+    ],
+  }
+  const charts = buildCyberChartOptions({
+    analysis,
+    category: 'global',
+    settings,
+    labels,
+    constellation,
+    bridgeOnly: true,
+    sentimentMode: 'bar',
+  })
+
+  // 1. Concentric inner page-count ring + outer active-dwell ring
+  assert.equal(charts.pie.series.length, 2)
+  assert.deepEqual(charts.pie.series[0].radius, ['45%', '75%'])
+  assert.deepEqual(charts.pie.series[1].radius, ['80%', '86%'])
+
+  // 2. Bridge spotlight highlights cross-category bridge endpoints (2 & 3) and dims isolated nodes (1 & 4)
+  const starById = Object.fromEntries(charts.graph.series[0].data.map(n => [n.itemId, n]))
+  assert.equal(starById[2].itemStyle.opacity, 1)
+  assert.equal(starById[3].itemStyle.opacity, 1)
+  assert.ok(starById[1].itemStyle.opacity < 0.2)
+  assert.ok(starById[4].itemStyle.opacity < 0.2)
+
+  // 3. Adaptive repetition ceiling calibrates to 50% when max repeat <= 38%, with 35% echo alert line
+  assert.equal(charts.repetition.yAxis.max, 50)
+  assert.equal(charts.repetition.series[0].markLine.data[0].yAxis, 35)
+
+  // 4. Stacked spectrum bar mode retains exact null gaps without fabricating zero bars
+  assert.equal(charts.sentiment.series.length, 3)
+  assert.ok(charts.sentiment.series.every(s => s.type === 'bar' && s.stack === 'affect-spectrum'))
+  assert.deepEqual(charts.sentiment.series[0].data, [100, null, 0])
+})

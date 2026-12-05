@@ -1,17 +1,13 @@
 from __future__ import annotations
 
-import csv
 import asyncio
-import hashlib
-import io
-import ipaddress
+import csv
 import json
 import math
 import os
-import re
-import struct
 import sys
 import time
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -20,28 +16,106 @@ from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
-from .db import get_conn, init_db
-from .models import IngestAck, IngestItem, MAX_INGEST_TS
-from .utils import normalize_text, normalize_url, sanitize_ingest_url, sha256_hex
-from . import db
-from .security import LocalAccessMiddleware, LocalSecurity, process_ownership
-from .data_management import install_data_routes
-from .item_pagination import read_cursor_page
-from .visualization_metrics import finite_metric
-from . import export_io
-from .owned_work import WorkOwner, run_owned_sync
+from . import db, export_io
 from .analysis_json import InvalidStoredAnalysis, load_analysis_json, validate_analysis_value
+from .attention_metrics import (
+    build_attention_summary,
+    enrich_items_with_attention,
+    record_visit_by_url,
+    upsert_page_visit,
+)
+from .data_management import install_data_routes
+from .db import get_conn, init_db
 from .full_analysis_contract import valid_full_analysis_cache
 from .global_statistics_contract import valid_global_statistics_cache
-
-from contextlib import asynccontextmanager, nullcontext
-
-from urllib.parse import urlparse
-
-MAX_TEXT_LEN = 1000
-EMBEDDING_DIM = 128
-EMBEDDING_MODEL = "hash-chargram-v1"
-_WORD_RE = re.compile(r"\w+", re.UNICODE)
+from .ingestion_parsers import (
+    EMBEDDING_DIM,
+    EMBEDDING_MODEL,
+    MAX_TEXT_LEN,
+    _WORD_RE,
+    _as_json,
+    _clean_import_str,
+    _clean_optional_str,
+    _coerce_int,
+    _embedding_input_text,
+    _hashed_chargram_embedding,
+    _load_items_from_csv,
+    _load_items_from_json,
+    _load_items_from_jsonl,
+    _parse_meta,
+    _parse_tags,
+    _prepare_item,
+    _read_upload,
+    _truncate_text,
+    _vector_to_blob,
+)
+from .cognitive_metabolism import (
+    compute_cognitive_metabolism,
+    get_active_diet_mode,
+    set_active_diet_mode,
+)
+from .item_pagination import read_cursor_page
+from .local_analysis_pipeline import execute_local_lightweight_pipeline
+from .local_inference import (
+    active_embedding_spec,
+    active_onnx_analysis_signature,
+    embed_texts,
+    get_inference_status,
+)
+from .llm_nutrition import (
+    NutritionConfigError,
+    NutritionInferenceError,
+    analyze_batch_nutrition,
+    analyze_single_item_nutrition,
+    close_nutrition_sidecar,
+    enrich_items_with_nutrition,
+    get_public_llm_config,
+    save_llm_config,
+)
+from .models import (
+    DesktopExchangePayload,
+    DietModePayload,
+    IngestAck,
+    IngestItem,
+    IngestRequest,
+    MAX_INGEST_TS,
+    NutritionBatchPayload,
+    NutritionConfigPayload,
+    PairingClaimPayload,
+    PairingRequestPayload,
+    VisitTelemetryAck,
+    VisitTelemetryRequest,
+)
+from .owned_work import WorkOwner, run_owned_sync
+from .pairing import GLOBAL_PAIRING
+from .search_engine import (
+    close_search_sidecar,
+    find_related_items,
+    fts_prefilter_ids,
+    invalidate_vector_cache,
+    search_items,
+)
+from .security import LocalAccessMiddleware, LocalSecurity, process_ownership
+from .static_ui import desktop_mode_enabled, serve_ui_asset
+from .training_export import (
+    EXPORT_CSV_COLUMNS,
+    TRAINING_CSV_COLUMNS,
+    _compress_ws,
+    _host_is_private,
+    _is_auth_like,
+    _is_internal_url,
+    _is_search_like,
+    prepare_training_rows as _prepare_training_rows,
+    shape_export_rows as _shape_export_rows,
+)
+from .utils import normalize_text, normalize_url, sanitize_ingest_url, sha256_hex
+from .visualization_cache import (
+    _cache_count,
+    format_timezone_label as _format_timezone_label,
+    valid_visualization_cache as _check_visualization_cache,
+    valid_visualization_series as _valid_visualization_series,
+)
+from .visualization_metrics import finite_metric
 JOB_QUEUED = "queued"
 JOB_RUNNING = "running"
 JOB_COMPLETED = "completed"
@@ -88,101 +162,6 @@ def _schema_path() -> Path:
     return Path(__file__).resolve().parent / "schema.sql"
 
 
-def _as_json(value: Any) -> str | None:
-    if value is None:
-        return None
-    return json.dumps(value, ensure_ascii=False)
-
-
-def _parse_tags(value: Any) -> Optional[List[str]]:
-    if value is None:
-        return None
-    if isinstance(value, list):
-        return value
-    if isinstance(value, str):
-        stripped = value.strip()
-        if not stripped:
-            return None
-        if stripped.startswith("["):
-            try:
-                parsed = json.loads(stripped)
-                if isinstance(parsed, list):
-                    return parsed
-            except json.JSONDecodeError:
-                pass
-        parts = [p.strip() for p in stripped.split("|") if p.strip()]
-        return parts or None
-    raise ValueError("tags must be a list, a supported text representation, or null")
-
-
-def _parse_meta(value: Any) -> Optional[Dict[str, Any]]:
-    if value is None:
-        return None
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, str):
-        stripped = value.strip()
-        if not stripped:
-            return None
-        try:
-            parsed = json.loads(stripped)
-        except json.JSONDecodeError:
-            raise ValueError("meta must contain a JSON object or null") from None
-        if parsed is None or isinstance(parsed, dict):
-            return parsed
-    raise ValueError("meta must be an object or null")
-
-
-def _coerce_int(value: Any, field: str) -> int:
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
-    raise ValueError(f"Invalid {field}: {value!r}")
-
-
-def _clean_optional_str(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    s = str(value).strip()
-    return s if s else None
-
-
-def _clean_import_str(value: Any, field: str) -> Optional[str]:
-    """Normalize an import text field without accepting non-string JSON values."""
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError(f"{field} must be a string or null")
-    s = value.strip()
-    return s if s else None
-
-
-def _truncate_text(value: Optional[str], max_len: int = MAX_TEXT_LEN) -> Optional[str]:
-    if value is None:
-        return None
-    return value[:max_len] if len(value) > max_len else value
-
-
-def _prepare_item(raw: Dict[str, Any]) -> IngestItem:
-    data = {str(k).strip(): v for k, v in raw.items() if k is not None}
-    for key in ("url", "title", "text", "source", "lang", "channel", "author"):
-        if key in data:
-            data[key] = _clean_import_str(data.get(key), key)
-    if "tags" in data:
-        data["tags"] = _parse_tags(data.get("tags"))
-    if "meta" in data:
-        data["meta"] = _parse_meta(data.get("meta"))
-    title = data.get("title")
-    text = data.get("text")
-    if text is None and title:
-        text = title
-    data["text"] = _truncate_text(text)
-    if "ts" in data:
-        data["ts"] = _coerce_int(data.get("ts"), "ts")
-    return IngestItem(**data)
-
-
 def _row_from_item(item: IngestItem, *, preserve_text: bool = False) -> Dict[str, Any]:
     title = (item.title or "").strip()
     # Versioned backups already passed their schema/checksum checks. Preserve
@@ -213,46 +192,12 @@ def _row_from_item(item: IngestItem, *, preserve_text: bool = False) -> Dict[str
     }
 
 
-def _embedding_input_text(title: Optional[str], text: Optional[str]) -> str:
-    base = _clean_optional_str(text) or _clean_optional_str(title) or ""
-    normalized = normalize_text("", base)
-    return _truncate_text(normalized, max_len=MAX_TEXT_LEN) or ""
-
-
-def _vector_to_blob(vector: List[float]) -> bytes:
-    return struct.pack(f"<{len(vector)}f", *vector)
-
-
-def _hashed_chargram_embedding(text: str, dim: int = EMBEDDING_DIM) -> List[float]:
-    vec = [0.0] * dim
-    tokens = _WORD_RE.findall(text)
-    if not tokens:
-        return vec
-    for tok in tokens:
-        grams: List[str]
-        if len(tok) < 3:
-            grams = [tok]
-        else:
-            grams = [tok[i : i + 3] for i in range(len(tok) - 2)]
-        for gram in grams:
-            h = int.from_bytes(
-                hashlib.blake2b(gram.encode("utf-8"), digest_size=8).digest(),
-                "little",
-            )
-            idx = h % dim
-            sign = 1.0 if ((h >> 1) & 1) == 0 else -1.0
-            vec[idx] += sign
-    norm = math.sqrt(sum(v * v for v in vec))
-    if norm > 0:
-        vec = [v / norm for v in vec]
-    return vec
-
-
 def _upsert_embedding(
     conn: Any, item_id: int, title: Optional[str], text: Optional[str]
 ) -> None:
     input_text = _embedding_input_text(title, text)
-    vector = _hashed_chargram_embedding(input_text, dim=EMBEDDING_DIM)
+    vectors, model_id, dim = embed_texts([input_text], db_path=db.DB_PATH)
+    vector = vectors[0]
     conn.execute(
         """
         INSERT INTO embeddings (item_id, vector, vector_path, model, dim, created_at)
@@ -268,11 +213,44 @@ def _upsert_embedding(
             item_id,
             _vector_to_blob(vector),
             None,
-            EMBEDDING_MODEL,
-            EMBEDDING_DIM,
+            model_id,
+            dim,
             _now_ms(),
         ),
     )
+
+
+_DEFAULT_UPSERT_EMBEDDING = _upsert_embedding
+
+
+def _upsert_embeddings_batch(
+    conn: Any, batch_rows: List[Tuple[int, Optional[str], Optional[str]]]
+) -> None:
+    if not batch_rows:
+        return
+    now_ms = _now_ms()
+    step = 128
+    for start in range(0, len(batch_rows), step):
+        chunk = batch_rows[start : start + step]
+        inputs = [_embedding_input_text(title, text) for _id, title, text in chunk]
+        vectors, model_id, dim = embed_texts(inputs, db_path=db.DB_PATH)
+        params = [
+            (item_id, _vector_to_blob(vec), None, model_id, dim, now_ms)
+            for (item_id, _t, _b), vec in zip(chunk, vectors)
+        ]
+        conn.executemany(
+            """
+            INSERT INTO embeddings (item_id, vector, vector_path, model, dim, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(item_id) DO UPDATE SET
+                vector=excluded.vector,
+                vector_path=excluded.vector_path,
+                model=excluded.model,
+                dim=excluded.dim,
+                created_at=excluded.created_at
+            """,
+            params,
+        )
 
 
 def _backfill_missing_embeddings(conn: Any, limit: int = 2000) -> int:
@@ -359,15 +337,6 @@ def _default_visualization_payload() -> Dict[str, Any]:
     }
 
 
-def _format_timezone_label(tz_offset_minutes: Optional[int]) -> str:
-    offset = 0 if tz_offset_minutes is None else int(tz_offset_minutes)
-    if offset == 0:
-        return "UTC"
-    sign = "+" if offset > 0 else "-"
-    hours, minutes = divmod(abs(offset), 60)
-    return f"UTC{sign}{hours:02d}:{minutes:02d}"
-
-
 def _default_visualization_result(
     *,
     from_ts: Optional[int],
@@ -420,10 +389,13 @@ def _execute_lsj_pipeline(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     try:
         _ensure_lsj_import_path()
-        from classifier import ContentClassifier  # type: ignore
-        from evaluator import InformationQualityEvaluator  # type: ignore
-        from sentiment import SentimentAnalyzer  # type: ignore
-        from similarity import SimilarityAnalyzer  # type: ignore
+        try:
+            from classifier import ContentClassifier  # type: ignore
+            from evaluator import InformationQualityEvaluator  # type: ignore
+            from sentiment import SentimentAnalyzer  # type: ignore
+            from similarity import SimilarityAnalyzer  # type: ignore
+        except ImportError:
+            return execute_local_lightweight_pipeline(rows, db_path=db.DB_PATH)
 
         df = _prepare_analysis_dataframe(rows)
 
@@ -807,68 +779,41 @@ def insert_items(items: Iterable[IngestItem], *, connection=None, preserve_text:
         ) ON CONFLICT(url_hash) DO NOTHING
     """
     with (get_conn() if connection is None else nullcontext(connection)) as conn:
+        if connection is None:
+            conn.execute("BEGIN IMMEDIATE")
+        pending_embeddings: List[Tuple[int, Optional[str], Optional[str]]] = []
+        use_batch_embed = _upsert_embedding is _DEFAULT_UPSERT_EMBEDDING
         for item in items:
             row = _row_from_item(item, preserve_text=True) if preserve_text else _row_from_item(item)
             cur = conn.execute(sql, row)
             if cur.rowcount == 1:
                 inserted += 1
-                _upsert_embedding(
-                    conn, int(cur.lastrowid), row.get("title"), row.get("text")
-                )
+                item_id = int(cur.lastrowid)
+                if use_batch_embed:
+                    pending_embeddings.append((item_id, row.get("title"), row.get("text")))
+                else:
+                    _upsert_embedding(
+                        conn, item_id, row.get("title"), row.get("text")
+                    )
             else:
                 duplicates += 1
+                existing = conn.execute(
+                    "SELECT id FROM items WHERE url_hash = ? LIMIT 1",
+                    (row["url_hash"],),
+                ).fetchone()
+                item_id = int(existing["id"]) if existing is not None else 0
+            if not preserve_text and item_id > 0:
+                upsert_page_visit(
+                    conn,
+                    item_id=item_id,
+                    visited_at=int(row["ts"]),
+                    active_dwell_ms=0,
+                    source=str(row["source"]),
+                    now_ms=int(row["created_at"]),
+                )
+        if pending_embeddings:
+            _upsert_embeddings_batch(conn, pending_embeddings)
     return inserted, duplicates
-
-
-def _read_upload(file: UploadFile) -> str:
-    raw = file.file.read()
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise HTTPException(status_code=400, detail="Only UTF-8 files are supported.")
-
-
-def _load_items_from_csv(text: str) -> List[Dict[str, Any]]:
-    # Excel and several Windows export tools prefix UTF-8 files with a BOM.
-    # It is metadata, not part of the first column name.
-    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
-    rows: List[Dict[str, Any]] = []
-    for row in reader:
-        cleaned = {k: (v if v != "" else None) for k, v in row.items()}
-        rows.append(cleaned)
-    return rows
-
-
-def _load_items_from_json(text: str) -> List[Dict[str, Any]]:
-    stripped = text.lstrip("\ufeff").strip()
-    if not stripped:
-        return []
-    if stripped.startswith("["):
-        payload = json.loads(stripped)
-        if not isinstance(payload, list):
-            raise HTTPException(status_code=400, detail="JSON array expected.")
-        return payload
-    if stripped.startswith("{"):
-        payload = json.loads(stripped)
-        if isinstance(payload, dict) and "items" in payload:
-            items = payload["items"]
-            if not isinstance(items, list):
-                raise HTTPException(status_code=400, detail="`items` must be a list.")
-            return items
-        return [payload]
-    raise HTTPException(status_code=400, detail="Unsupported JSON format.")
-
-
-def _load_items_from_jsonl(text: str) -> List[Dict[str, Any]]:
-    stripped = text.lstrip("\ufeff").strip()
-    if not stripped:
-        return []
-    items: List[Dict[str, Any]] = []
-    for line in stripped.splitlines():
-        if not line.strip():
-            continue
-        items.append(json.loads(line))
-    return items
 
 
 # 以下函数用于辅助“后端->逻辑”的接口实现
@@ -901,314 +846,22 @@ def _load_analysis_cache(value: Any) -> Dict[str, Any]:
         return {}
 
 
-def _cache_count(value: Any, maximum: int, minimum: int = 0) -> bool:
-    return type(value) is int and minimum <= value <= maximum
-
-
-def _valid_visualization_series(value: Any, *, maximum: int, first_date: str, last_date: str) -> bool:
-    """Check current daily chart fields, preserving independent missing metrics."""
-    if not isinstance(value, list):
-        return False
-    previous_date = ""
-    metric_counts = {
-        "avg_polarity": ("polarity_count", -1),
-        "avg_similarity": ("comparison_count", 0),
-        "repeat_ratio": ("comparison_count", 0),
-        "positive_ratio": ("sentiment_count", 0),
-        "neutral_ratio": ("sentiment_count", 0),
-        "negative_ratio": ("sentiment_count", 0),
-    }
-    for row in value:
-        if not isinstance(row, dict) or not _cache_count(row.get("count"), maximum, 1):
-            return False
-        date = row.get("date")
-        if not isinstance(date, str) or len(date) != 10 or not first_date <= date <= last_date:
-            return False
-        try:
-            if datetime.fromisoformat(date).date().isoformat() != date or date <= previous_date:
-                return False
-        except ValueError:
-            return False
-        previous_date = date
-        if any(not _cache_count(row.get(key), row["count"])
-               for key in ("comparison_count", "sentiment_count", "polarity_count")):
-            return False
-        if row["polarity_count"] > row["sentiment_count"]:
-            return False
-        for key, (count_key, lower) in metric_counts.items():
-            if key not in row:
-                return False
-            if row[count_key] == 0:
-                if row[key] is not None:
-                    return False
-            elif finite_metric(row[key], lower, 1) is None:
-                return False
-        if row["sentiment_count"] and not math.isclose(
-            sum(row[f"{label}_ratio"] for label in ("positive", "neutral", "negative")),
-            1.0, abs_tol=1e-5,
-        ):
-            return False
-    return sum(row["count"] for row in value) <= maximum
-
-
 def _valid_visualization_cache(
     payload: Dict[str, Any], *, from_ts: int, to_ts: int, limit_rows: int,
     input_count: int, available_count: int, tz_offset_minutes: Optional[int] = None,
 ) -> bool:
-    """Only reuse structurally complete schema-v3 chart results for this snapshot.
-
-    This is a cache boundary, not a historical migration or model-quality check.
-    Invalid rows remain in history and the existing analysis path recomputes.
-    """
-    resolved_offset = 0 if tz_offset_minutes is None else int(tz_offset_minutes)
-    expected_tz = _format_timezone_label(resolved_offset)
-    if (payload.get("analysis_status") != "ready" or payload.get("pipeline_warning")
-            or input_count < MIN_VIS_RECORDS or payload.get("date_timezone") != expected_tz
-            or type(payload.get("minimum_records")) is not int
-            or payload["minimum_records"] != MIN_VIS_RECORDS
-            or not _cache_count(payload.get("generated_at"), MAX_INGEST_TS)
-            or payload.get("category_aliases") != CATEGORY_ALIAS_MAP):
-        return False
-    window = payload.get("window")
-    expected = {"from_ts": from_ts, "to_ts": to_ts, "limit_rows": limit_rows,
-                "input_count": input_count, "processed_count": input_count,
-                "available_count": available_count}
-    if not isinstance(window, dict) or any(type(window.get(key)) is not int or window[key] != value
-                                          for key, value in expected.items()):
-        return False
-    if window.get("truncated") is not (available_count > input_count):
-        return False
-    coverage = payload.get("coverage")
-    coverage_keys = ("record_count", "timestamp_count", "category_count", "comparison_count", "sentiment_count")
-    if not isinstance(coverage, dict) or any(not _cache_count(coverage.get(key), input_count)
-                                            for key in coverage_keys):
-        return False
-    if coverage["record_count"] != input_count or coverage["comparison_count"] > input_count - 1:
-        return False
-    counts, categories, charts = payload.get("category_counts"), payload.get("categories"), payload.get("global")
-    if not all(isinstance(value, dict) for value in (counts, categories, charts)):
-        return False
-    if (set(counts) - set(CATEGORY_ALIAS_MAP) or set(categories) != set(counts)
-            or any(not _cache_count(count, input_count, 1) for count in counts.values())
-            or sum(counts.values()) != coverage["category_count"]):
-        return False
-    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    target_tz = timezone.utc if resolved_offset == 0 else timezone(timedelta(minutes=resolved_offset))
-    first_date = (epoch + timedelta(milliseconds=from_ts)).astimezone(target_tz).date().isoformat()
-    last_date = (epoch + timedelta(milliseconds=to_ts)).astimezone(target_tz).date().isoformat()
-    series = charts.get("time_series")
-    if not _valid_visualization_series(series, maximum=input_count, first_date=first_date, last_date=last_date):
-        return False
-    if sum(row["count"] for row in series) != coverage["timestamp_count"]:
-        return False
-    missing_dates = input_count - coverage["timestamp_count"]
-    if any(not coverage[key] - missing_dates <= sum(row[key] for row in series) <= coverage[key]
-           for key in ("comparison_count", "sentiment_count")):
-        return False
-    by_date = {row["date"]: row for row in series}
-    category_daily_counts: Dict[str, int] = {}
-    for key, category in categories.items():
-        if (not isinstance(category, dict) or category.get("label") != key
-                or category.get("alias") != CATEGORY_ALIAS_MAP[key]
-                or not _valid_visualization_series(category.get("time_series"), maximum=counts[key],
-                                                   first_date=first_date, last_date=last_date)):
-            return False
-        if sum(row["count"] for row in category["time_series"]) < counts[key] - missing_dates:
-            return False
-        for row in category["time_series"]:
-            global_row = by_date.get(row["date"])
-            if global_row is None or any(row[field] > global_row[field] for field in
-                                         ("count", "comparison_count", "sentiment_count", "polarity_count")):
-                return False
-            category_daily_counts[row["date"]] = category_daily_counts.get(row["date"], 0) + row["count"]
-    if any(count > by_date[date]["count"] for date, count in category_daily_counts.items()):
-        return False
-    distribution = charts.get("category_distribution")
-    if not isinstance(distribution, dict) or set(distribution) != set(counts):
-        return False
-    if any(finite_metric(distribution[key], 0, 1) is None or not math.isclose(
-        distribution[key], count / coverage["category_count"], abs_tol=1e-6,
-    ) for key, count in counts.items()):
-        return False
-    sentiment = charts.get("sentiment_distribution")
-    if (not isinstance(sentiment, dict) or set(sentiment) - {"positive", "neutral", "negative"}
-            or any(finite_metric(value, 0, 1) is None or value <= 0 for value in sentiment.values())
-            or bool(sentiment) != bool(coverage["sentiment_count"])):
-        return False
-    if sentiment and not math.isclose(sum(sentiment.values()), 1.0, abs_tol=1e-5):
-        return False
-    histogram, hourly = charts.get("similarity_histogram"), charts.get("hourly_distribution")
-    bins = {"0.0-0.2", "0.2-0.4", "0.4-0.6", "0.6-0.8", "0.8-1.0"}
-    if (not isinstance(histogram, dict) or set(histogram) != (bins if coverage["comparison_count"] else set())
-            or any(not _cache_count(value, input_count) for value in histogram.values())
-            or sum(histogram.values()) != coverage["comparison_count"]):
-        return False
-    if (not isinstance(hourly, dict) or set(hourly) - {str(hour) for hour in range(24)}
-            or any(not _cache_count(value, input_count, 1) for value in hourly.values())
-            or sum(hourly.values()) != coverage["timestamp_count"]):
-        return False
-    return True
-
-
-def _shape_export_rows(rows: Iterable[Dict[str, Any]], view: str) -> Iterable[Dict[str, Any]]:
-    for r in rows:
-        title = _clean_optional_str(r.get("title")) or ""
-        text = _clean_optional_str(r.get("text")) or title
-
-        tags = load_analysis_json(r.get("tags"))
-        meta = load_analysis_json(r.get("meta"))
-
-        if view == "analysis":
-            yield {
-                    "id": r.get("id"),
-                    "title": title,
-                    "url": r.get("url"),
-                    "analysis_text": text,
-                    "text": text,
-                    "channel": _clean_optional_str(r.get("channel")) or "unknown",
-                    "ts": r.get("ts"),
-                    "source": r.get("source"),
-                    "lang": r.get("lang"),
-                    "author": r.get("author"),
-                    "tags": tags,
-                    "meta": meta,
-                }
-        else:  # raw
-            yield {
-                    "id": r.get("id"),
-                    "url": r.get("url"),
-                    "title": title,
-                    "text": text,
-                    "ts": r.get("ts"),
-                    "source": r.get("source"),
-                    "lang": r.get("lang"),
-                    "channel": r.get("channel"),
-                    "author": r.get("author"),
-                    "tags": tags,
-                    "meta": meta,
-                    "created_at": r.get("created_at"),
-                }
-
-
-EXPORT_CSV_COLUMNS = {
-    "analysis": ("id", "title", "url", "analysis_text", "text", "channel", "ts",
-                 "source", "lang", "author", "tags", "meta"),
-    "raw": ("id", "url", "title", "text", "ts", "source", "lang", "channel",
-            "author", "tags", "meta", "created_at"),
-}
-TRAINING_CSV_COLUMNS = ("input", "label", "ts", "url", "title", "source")
-
-
-def _host_is_private(host: str) -> bool:
-    h = (host or "").strip().lower().rstrip(".")
-    if not h:
-        return False
-    if h == "localhost" or h.endswith((".localhost", ".local")):
-        return True
-    try:
-        address = ipaddress.ip_address(h)
-    except ValueError:
-        # Inspect the URL only: resolving a DNS name leaks browsing hosts and
-        # cannot guarantee the address to which it will resolve in the future.
-        return False
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
-    # Global/private flags alone miss some reserved, multicast and site-local IPs.
-    return (not address.is_global or address.is_multicast or address.is_loopback
-            or address.is_link_local or address.is_unspecified or address.is_reserved
-            or (isinstance(address, ipaddress.IPv6Address) and address.is_site_local))
-
-
-def _is_internal_url(url: str) -> bool:
-    try:
-        u = urlparse(url)
-        return _host_is_private(u.hostname or "")
-    except Exception:
-        return False
-
-
-def _is_auth_like(url: str, title: Optional[str] = None) -> bool:
-    s = f"{url} {title or ''}".lower()
-    keywords = [
-        "login",
-        "signin",
-        "sign-in",
-        "signup",
-        "sign-up",
-        "oauth",
-        "authorize",
-        "sso",
-        "callback",
-        "logout",
-        "register",
-        "captcha",
-        "verify",
-        "auth",
-    ]
-    return any(k in s for k in keywords)
-
-
-def _is_search_like(url: str, title: Optional[str] = None) -> bool:
-    s = f"{url} {title or ''}".lower()
-    keywords = [
-        "/search",
-        "search?",
-        "q=",
-        "query=",
-        "code search results",
-        "google search",
-    ]
-    return any(k in s for k in keywords)
-
-
-def _compress_ws(text: str) -> str:
-    return re.sub(r"\s+", " ", text or "").strip()
-
-
-def _prepare_training_rows(
-    rows: Iterable[Dict[str, Any]],
-    *,
-    budget: export_io.PreparationBudget,
-    label_field: str,
-    exclude_internal: bool,
-    exclude_auth_pages: bool,
-    exclude_search_pages: bool,
-    dedup_by_input: bool,
-    max_input_len: int,
-) -> Iterable[Dict[str, Any]]:
-    for r in rows:
-        url = str(r.get("url") or "")
-        title = _clean_optional_str(r.get("title")) or ""
-        text = _clean_optional_str(r.get("text")) or title
-
-        if exclude_internal and _is_internal_url(url):
-            continue
-        if exclude_auth_pages and _is_auth_like(url, title):
-            continue
-        if exclude_search_pages and _is_search_like(url, title):
-            continue
-
-        input_text = _compress_ws(text)
-        if not input_text:
-            continue
-        if len(input_text) > max_input_len:
-            input_text = input_text[:max_input_len]
-
-        label = _clean_optional_str(r.get(label_field)) or "unknown"
-
-        if dedup_by_input:
-            key = normalize_text("", input_text)
-            if budget.duplicate(key):
-                continue
-
-        yield {
-                "input": input_text,
-                "label": label,
-                "ts": r.get("ts"),
-                "url": url,
-                "title": title,
-                "source": r.get("source"),
-            }
+    return _check_visualization_cache(
+        payload,
+        from_ts=from_ts,
+        to_ts=to_ts,
+        limit_rows=limit_rows,
+        input_count=input_count,
+        available_count=available_count,
+        tz_offset_minutes=tz_offset_minutes,
+        min_vis_records=MIN_VIS_RECORDS,
+        max_ingest_ts=MAX_INGEST_TS,
+        category_alias_map=CATEGORY_ALIAS_MAP,
+    )
 
 
 @asynccontextmanager
@@ -1229,6 +882,8 @@ async def lifespan(_app: FastAPI):
             # Uvicorn may end lifespan immediately after cancelling requests.
             # Retain the OS database lock until their actual workers finish.
             await work_owner.drain()
+            close_search_sidecar(db.DB_PATH)
+            close_nutrition_sidecar(db.DB_PATH)
 
 
 app = FastAPI(
@@ -1264,9 +919,30 @@ def _collect_sync(item: IngestItem) -> IngestAck:
     return IngestAck(inserted=inserted, duplicates=duplicates, failed=0)
 
 
+def _collect_batch_sync(payload: IngestRequest) -> IngestAck:
+    inserted, duplicates = insert_items(payload.items)
+    return IngestAck(inserted=inserted, duplicates=duplicates, failed=0)
+
+
 @app.post("/collect", response_model=IngestAck)
 async def collect(item: IngestItem) -> IngestAck:
     return await run_owned_sync(_collect_sync, item=item)
+
+
+@app.post("/collect/batch", response_model=IngestAck)
+async def collect_batch(payload: IngestRequest) -> IngestAck:
+    return await run_owned_sync(_collect_batch_sync, payload=payload)
+
+
+def _collect_visit_sync(payload: VisitTelemetryRequest) -> VisitTelemetryAck:
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return record_visit_by_url(conn, payload, now_ms=_now_ms())
+
+
+@app.post("/collect/visit", response_model=VisitTelemetryAck)
+async def collect_visit(payload: VisitTelemetryRequest) -> VisitTelemetryAck:
+    return await run_owned_sync(_collect_visit_sync, payload=payload)
 
 
 @app.post("/import", response_model=IngestAck)
@@ -1326,6 +1002,7 @@ def _validate_filter_text(value: Optional[str], label: str) -> Optional[str]:
 
 def _build_items_filter(
     *,
+    conn: Optional[Any] = None,
     q: Optional[str],
     source: Optional[str],
     channel: Optional[str],
@@ -1344,6 +1021,15 @@ def _build_items_filter(
     active: Dict[str, Any] = {}
 
     if q_clean is not None:
+        if conn is not None:
+            candidate_ids = fts_prefilter_ids(conn, db.DB_PATH, q_clean)
+            if candidate_ids is not None:
+                if not candidate_ids:
+                    clauses.append("1=0")
+                elif len(candidate_ids) <= 2000:
+                    sorted_ids = sorted(candidate_ids)
+                    clauses.append(f"id IN ({','.join('?' for _ in sorted_ids)})")
+                    params.extend(sorted_ids)
         escaped = q_clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         like_pattern = f"%{escaped}%"
         clauses.append("(title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR COALESCE(text, '') LIKE ? ESCAPE '\\')")
@@ -1382,19 +1068,25 @@ def list_items(
     channel: Optional[str] = Query(None, min_length=1, max_length=32),
     from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    include_attention: bool = Query(False),
+    include_nutrition: bool = Query(False),
 ) -> Dict[str, Any]:
     if cursor is not None and pagination != "cursor":
         raise HTTPException(400, detail="A cursor requires pagination=cursor.")
     if pagination == "cursor" and (page != 1 or limit is not None):
         raise HTTPException(400, detail="Cursor pagination uses page_size and cursor only.")
-    where_sql, where_params, filter_hash = _build_items_filter(
-        q=q, source=source, channel=channel, from_ts=from_ts, to_ts=to_ts,
-    )
+    # Validate filter syntax before entering SQLite.
+    _build_items_filter(q=q, source=source, channel=channel, from_ts=from_ts, to_ts=to_ts)
     if limit is not None:
         page_size = limit
     offset = (page - 1) * page_size
+    attention_by_id: Dict[int, Dict[str, Any]] = {}
+    nutrition_by_id: Dict[int, Dict[str, Any]] = {}
     with get_conn() as conn:
         conn.execute("BEGIN")
+        where_sql, where_params, filter_hash = _build_items_filter(
+            conn=conn, q=q, source=source, channel=channel, from_ts=from_ts, to_ts=to_ts,
+        )
         if pagination == "cursor":
             rows, metadata = read_cursor_page(
                 conn, page_size=page_size, cursor=cursor,
@@ -1411,13 +1103,112 @@ def list_items(
                 (*where_params, page_size, min(offset, 2**63 - 1)),
             ).fetchall()
             metadata = {"page": page, "page_size": page_size, "total": total}
+        if include_attention and rows:
+            attention_by_id = enrich_items_with_attention(conn, [int(r["id"]) for r in rows])
+    if include_nutrition and rows:
+        nutrition_by_id = enrich_items_with_nutrition(db.DB_PATH, [int(r["id"]) for r in rows])
     items: List[Dict[str, Any]] = []
     for row in rows:
         item: Dict[str, Any] = dict(row)
         for field in ("tags", "meta"):
             item[field] = _read_stored_item_json(item.get(field))
+        if include_attention:
+            item["attention"] = attention_by_id.get(
+                int(item["id"]),
+                {"visit_count": 0, "total_dwell_ms": 0, "max_scroll_pct": None, "last_visited_at": None},
+            )
+        if include_nutrition:
+            item["nutrition"] = nutrition_by_id.get(int(item["id"]))
         items.append(item)
     return {**metadata, "items": items}
+
+
+@app.get("/items/search")
+def ranked_search_items(
+    q: str = Query(..., min_length=1, max_length=200),
+    mode: str = Query("hybrid", pattern="^(fts|semantic|hybrid)$"),
+    limit: int = Query(20, ge=1, le=100),
+    source: Optional[str] = Query(None, pattern="^(plugin|import)$"),
+    channel: Optional[str] = Query(None, min_length=1, max_length=32),
+    from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    include_attention: bool = Query(True),
+) -> Dict[str, Any]:
+    if from_ts is not None and to_ts is not None and from_ts > to_ts:
+        raise HTTPException(400, detail="from_ts cannot be greater than to_ts")
+    q_clean = _validate_filter_text(q, "q")
+    assert q_clean is not None
+    channel_clean = _validate_filter_text(channel, "channel")
+    with get_conn() as conn:
+        conn.execute("BEGIN")
+        payload = search_items(
+            conn,
+            db.DB_PATH,
+            query=q_clean,
+            mode=mode,
+            limit=limit,
+            source=source,
+            channel=channel_clean,
+            from_ts=from_ts,
+            to_ts=to_ts,
+            decode_json_fn=_read_stored_item_json,
+        )
+        if include_attention and payload["items"]:
+            att_map = enrich_items_with_attention(conn, [int(r["id"]) for r in payload["items"]])
+            for item in payload["items"]:
+                item["attention"] = att_map.get(
+                    int(item["id"]),
+                    {"visit_count": 0, "total_dwell_ms": 0, "max_scroll_pct": None, "last_visited_at": None},
+                )
+    return payload
+
+
+@app.get("/items/{item_id}/similar")
+def similar_items(
+    item_id: int,
+    limit: int = Query(5, ge=1, le=20),
+) -> Dict[str, Any]:
+    if not 1 <= item_id <= 2**63 - 1:
+        raise HTTPException(404, detail="Record not found")
+    with get_conn() as conn:
+        conn.execute("BEGIN")
+        exists = conn.execute("SELECT 1 FROM items WHERE id = ? LIMIT 1", (item_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(404, detail="Record not found")
+        related = find_related_items(
+            conn,
+            db.DB_PATH,
+            item_id=item_id,
+            limit=limit,
+            decode_json_fn=_read_stored_item_json,
+        )
+    return {"item_id": item_id, "items": related}
+
+
+@app.get("/dashboard/attention")
+def dashboard_attention(
+    days: int = Query(DEFAULT_VIS_DAYS, ge=1, le=365),
+    from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
+    tz_offset_minutes: Optional[int] = Query(None, ge=-840, le=840),
+) -> Dict[str, Any]:
+    if from_ts is not None and to_ts is not None and from_ts > to_ts:
+        raise HTTPException(400, detail="from_ts cannot be greater than to_ts")
+    now_ms = _now_ms()
+    resolved_to = to_ts if to_ts is not None else now_ms
+    resolved_from = from_ts if from_ts is not None else max(0, resolved_to - days * 86_400_000)
+    if resolved_from > resolved_to:
+        raise HTTPException(400, detail="from_ts cannot be greater than the resolved to_ts")
+    resolved_tz = 0 if tz_offset_minutes is None else int(tz_offset_minutes)
+    with get_conn() as conn:
+        conn.execute("BEGIN")
+        return build_attention_summary(
+            conn,
+            from_ts=resolved_from,
+            to_ts=resolved_to,
+            days=days,
+            tz_offset_minutes=resolved_tz,
+        )
 
 
 def _global_statistics(*, force: bool, backfill_limit: int, record_run: bool) -> Dict[str, Any]:
@@ -1597,6 +1388,9 @@ def _run_full_analysis_snapshot(*, force, from_ts, to_ts, limit_rows):
             "schema_version": 2,
             "dataset": item_state,
         }
+        onnx_sig = active_onnx_analysis_signature(db.DB_PATH)
+        if onnx_sig is not None:
+            job_key["onnx_models"] = onnx_sig
         input_hash = _stable_hash_payload(job_key)
 
         if not force:
@@ -1912,6 +1706,9 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
         }
         if resolved_offset != 0:
             job_key["tz_offset_minutes"] = resolved_offset
+        onnx_sig = active_onnx_analysis_signature(db.DB_PATH)
+        if onnx_sig is not None:
+            job_key["onnx_models"] = onnx_sig
         input_hash = _stable_hash_payload(job_key)
 
     # Release the read snapshot before writing job/cache metadata.
@@ -2035,6 +1832,282 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
                 conn, job_id, started_at, input_count, 500,
                 "Visualization analysis failed; no valid result was produced.",
             )
+
+
+@app.get("/inference/status")
+def inference_status() -> Dict[str, Any]:
+    with get_conn() as conn:
+        return get_inference_status(conn, db.DB_PATH)
+
+
+def _reindex_embeddings_sync(*, force: bool, limit: int) -> Dict[str, Any]:
+    active_model, active_dim, tier = active_embedding_spec(db.DB_PATH)
+    now_ms = _now_ms()
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if force:
+            rows = conn.execute(
+                """
+                SELECT id, title, text
+                FROM items
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT i.id, i.title, i.text
+                FROM items AS i
+                LEFT JOIN embeddings AS e ON e.item_id = i.id
+                WHERE e.item_id IS NULL OR e.model IS NOT ? OR e.dim IS NOT ? OR e.vector IS NULL
+                ORDER BY i.id ASC
+                LIMIT ?
+                """,
+                (active_model, active_dim, limit),
+            ).fetchall()
+
+        reindexed = 0
+        chunk_size = 128
+        for start in range(0, len(rows), chunk_size):
+            chunk = rows[start : start + chunk_size]
+            inputs = [_embedding_input_text(r["title"], r["text"]) for r in chunk]
+            vecs, model_id, dim = embed_texts(inputs, db_path=db.DB_PATH)
+            params = [
+                (int(r["id"]), _vector_to_blob(vec), None, model_id, dim, now_ms)
+                for r, vec in zip(chunk, vecs)
+            ]
+            conn.executemany(
+                """
+                INSERT INTO embeddings (item_id, vector, vector_path, model, dim, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(item_id) DO UPDATE SET
+                    vector=excluded.vector,
+                    vector_path=excluded.vector_path,
+                    model=excluded.model,
+                    dim=excluded.dim,
+                    created_at=excluded.created_at
+                """,
+                params,
+            )
+            reindexed += len(params)
+
+        remaining = int(
+            conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM items AS i
+                LEFT JOIN embeddings AS e ON e.item_id = i.id
+                WHERE e.item_id IS NULL OR e.model IS NOT ? OR e.dim IS NOT ? OR e.vector IS NULL
+                """,
+                (active_model, active_dim),
+            ).fetchone()[0]
+        )
+    invalidate_vector_cache(db.DB_PATH)
+    return {
+        "reindexed": reindexed,
+        "remaining": remaining,
+        "model": active_model,
+        "dim": active_dim,
+        "backend": tier,
+    }
+
+
+@app.post("/embeddings/reindex")
+async def reindex_embeddings(
+    force: bool = Query(False),
+    limit: int = Query(5000, ge=1, le=50000),
+) -> Dict[str, Any]:
+    return await run_owned_sync(_reindex_embeddings_sync, force=force, limit=limit)
+
+
+@app.post("/pair/request")
+def request_extension_pairing(payload: PairingRequestPayload, request: Request) -> Dict[str, Any]:
+    origin = (request.headers.get("origin") or "").strip()
+    if not origin:
+        raise HTTPException(status_code=403, detail="Origin required for pairing")
+    try:
+        return GLOBAL_PAIRING.create_pairing_request(
+            origin=origin,
+            client_name=payload.client_name,
+            code_challenge=payload.code_challenge,
+        )
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid pairing challenge")
+    except OverflowError:
+        raise HTTPException(status_code=429, detail="Too many pending pairing requests; approve or wait")
+
+
+@app.post("/pair/claim")
+def claim_extension_pairing(payload: PairingClaimPayload, request: Request) -> Dict[str, Any]:
+    origin = (request.headers.get("origin") or "").strip()
+    if not origin:
+        raise HTTPException(status_code=403, detail="Origin required for pairing")
+    try:
+        status_label, vcode = GLOBAL_PAIRING.claim(
+            request_id=payload.request_id,
+            code_verifier=payload.code_verifier,
+            origin=origin,
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Pairing verification failed")
+
+    if status_label == "approved":
+        security = request.app.state.security
+        return {
+            "status": "approved",
+            "collector_token": security.collector_token,
+        }
+    return {
+        "status": status_label,
+        "verification_code": vcode,
+    }
+
+
+@app.get("/pair/pending")
+def list_pending_pairings() -> Dict[str, Any]:
+    return {"pending": GLOBAL_PAIRING.list_pending()}
+
+
+@app.post("/pair/approve/{request_id}")
+def approve_extension_pairing(request_id: str, request: Request) -> Dict[str, Any]:
+    if request.headers.get("X-IDM-Confirm") != "approve-pairing":
+        raise HTTPException(status_code=400, detail="Explicit operation confirmation required")
+    if not GLOBAL_PAIRING.resolve(request_id, approve=True):
+        raise HTTPException(status_code=404, detail="Pairing request not found or expired")
+    return {"approved": True, "request_id": request_id}
+
+
+@app.post("/pair/reject/{request_id}")
+def reject_extension_pairing(request_id: str, request: Request) -> Dict[str, Any]:
+    if request.headers.get("X-IDM-Confirm") != "reject-pairing":
+        raise HTTPException(status_code=400, detail="Explicit operation confirmation required")
+    if not GLOBAL_PAIRING.resolve(request_id, approve=False):
+        raise HTTPException(status_code=404, detail="Pairing request not found or expired")
+    return {"rejected": True, "request_id": request_id}
+
+
+@app.post("/desktop/exchange")
+def exchange_desktop_bootstrap(payload: DesktopExchangePayload, request: Request) -> Dict[str, Any]:
+    if not desktop_mode_enabled():
+        raise HTTPException(status_code=404, detail="Not Found")
+    origin = (request.headers.get("origin") or "").strip()
+    if not GLOBAL_PAIRING.consume_desktop_bootstrap(payload.bootstrap_code, origin=origin):
+        raise HTTPException(status_code=403, detail="Bootstrap ticket invalid or expired")
+    return {"admin_token": request.app.state.security.admin_token}
+
+
+@app.get("/dashboard/metabolism")
+def dashboard_cognitive_metabolism(
+    days: int = Query(7, ge=1, le=365),
+    tz_offset_minutes: int = Query(0, ge=-840, le=840),
+    diet_mode: Optional[str] = Query(None, pattern=r"^(balanced|deep_work|exploration|detox)$"),
+) -> Dict[str, Any]:
+    with get_conn() as conn:
+        return compute_cognitive_metabolism(
+            conn,
+            db.DB_PATH,
+            days=days,
+            tz_offset_minutes=tz_offset_minutes,
+            diet_mode=diet_mode,
+        )
+
+
+@app.post("/diet/mode")
+def update_diet_mode(payload: DietModePayload) -> Dict[str, Any]:
+    return set_active_diet_mode(db.DB_PATH, payload.mode)
+
+
+@app.get("/diet/pulse")
+def read_diet_pulse() -> Dict[str, Any]:
+    return get_active_diet_mode(db.DB_PATH)
+
+
+def _analyze_item_nutrition_sync(item_id: int, force: bool) -> Dict[str, Any]:
+    with get_conn() as conn:
+        card, cached = analyze_single_item_nutrition(conn, db.DB_PATH, item_id=item_id, force=force)
+    return {"nutrition": card, "cached": cached, "experimental": True}
+
+
+def _analyze_batch_nutrition_sync(limit: int, scope: str, force: bool) -> Dict[str, Any]:
+    with get_conn() as conn:
+        return analyze_batch_nutrition(conn, db.DB_PATH, limit=limit, scope=scope, force=force)
+
+
+@app.get("/nutrition/config")
+async def read_nutrition_config(probe_ollama: bool = Query(False)) -> Dict[str, Any]:
+    if probe_ollama:
+        return await run_owned_sync(get_public_llm_config, db_path=db.DB_PATH, probe_ollama=True)
+    return get_public_llm_config(db.DB_PATH, probe_ollama=False)
+
+
+@app.post("/nutrition/config")
+async def update_nutrition_config(payload: NutritionConfigPayload, request: Request) -> Dict[str, Any]:
+    if request.headers.get("X-IDM-Confirm") != "update-llm-config":
+        raise HTTPException(status_code=400, detail="Explicit operation confirmation required")
+    try:
+        return await run_owned_sync(
+            save_llm_config,
+            db_path=db.DB_PATH,
+            provider=payload.provider,
+            base_url=payload.base_url,
+            model=payload.model,
+            allow_remote_api=payload.allow_remote_api,
+            api_key=payload.api_key,
+            clear_api_key=payload.clear_api_key,
+        )
+    except NutritionConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@app.post("/nutrition/analyze/{item_id}")
+async def run_item_nutrition(item_id: int, force: bool = Query(False)) -> Dict[str, Any]:
+    if not 1 <= item_id <= 2**63 - 1:
+        raise HTTPException(status_code=404, detail="Record not found")
+    try:
+        return await run_owned_sync(_analyze_item_nutrition_sync, item_id=item_id, force=force)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Record not found") from None
+    except NutritionConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except NutritionInferenceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+@app.post("/nutrition/analyze_batch")
+async def run_batch_nutrition(payload: NutritionBatchPayload) -> Dict[str, Any]:
+    try:
+        return await run_owned_sync(
+            _analyze_batch_nutrition_sync,
+            limit=payload.limit,
+            scope=payload.scope,
+            force=payload.force,
+        )
+    except NutritionConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except NutritionInferenceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/index.html", include_in_schema=False)
+@app.get("/vite.svg", include_in_schema=False)
+@app.get("/favicon.ico", include_in_schema=False)
+def serve_root_ui(request: Request) -> Response:
+    res = serve_ui_asset(request.url.path)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return res
+
+
+@app.get("/assets/{asset_name}", include_in_schema=False)
+def serve_bundle_asset(asset_name: str) -> Response:
+    res = serve_ui_asset(f"/assets/{asset_name}")
+    if res is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return res
 
 
 @app.get("/export/lsj")

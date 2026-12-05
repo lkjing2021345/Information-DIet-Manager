@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import csv
 import io
 import json
 import logging
 import os
 from pathlib import Path
+import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from fastapi import HTTPException
@@ -19,7 +23,7 @@ from starlette.responses import StreamingResponse
 
 from .db import get_conn
 from .owned_work import run_owned_sync
-from .security import protect_credential_file
+from .security import protect_private_directory
 
 MAX_EXPORT_BYTES = 64 * 1024 * 1024
 MAX_ROW_BYTES = 128 * 1024
@@ -30,6 +34,38 @@ CHUNK_BYTES = 64 * 1024
 _clock = time.monotonic
 FIELDS = ("id", "url", "title", "text", "ts", "source", "lang", "channel",
           "author", "tags", "meta", "created_at")
+
+_private_export_dir: Path | None = None
+_private_export_dir_lock = threading.Lock()
+_atexit_registered = False
+
+
+def _cleanup_private_export_dir() -> None:
+    global _private_export_dir
+    with _private_export_dir_lock:
+        target = _private_export_dir
+        _private_export_dir = None
+    if target is not None:
+        shutil.rmtree(target, ignore_errors=True)
+
+
+def _ensure_private_export_dir() -> Path:
+    global _private_export_dir, _atexit_registered
+    with _private_export_dir_lock:
+        if _private_export_dir is not None and _private_export_dir.is_dir():
+            return _private_export_dir
+        candidate = Path(tempfile.gettempdir()) / f"idm-export-stage-{os.getpid()}-{secrets.token_hex(6)}"
+        os.mkdir(candidate, 0o700)
+        try:
+            protect_private_directory(candidate)
+        except BaseException:
+            shutil.rmtree(candidate, ignore_errors=True)
+            raise
+        if not _atexit_registered:
+            atexit.register(_cleanup_private_export_dir)
+            _atexit_registered = True
+        _private_export_dir = candidate
+        return candidate
 
 
 def _close_file(stream):
@@ -66,16 +102,8 @@ class PreparationBudget:
 
 
 def _temporary_file():
-    stream = tempfile.TemporaryFile(mode="w+b", prefix="idm-export-")
-    try:
-        if os.name == "nt":
-            # Harden the empty file before any page text is written. POSIX
-            # TemporaryFile already uses an unlinked, owner-only file.
-            protect_credential_file(Path(stream.name))
-        return stream
-    except BaseException:
-        _close_file(stream)
-        raise
+    private_dir = _ensure_private_export_dir() if os.name == "nt" else None
+    return tempfile.TemporaryFile(mode="w+b", prefix="idm-export-", dir=private_dir)
 
 
 def _rows(conn, budget, from_ts, to_ts, limit_rows):

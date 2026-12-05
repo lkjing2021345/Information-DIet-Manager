@@ -1,187 +1,168 @@
+<div align="center">
+
 # Information Diet Manager
 
-本地页面记录与实验性文本统计工具。当前面向 **Windows + Chrome、每位用户在自己的电脑运行**，仍处于开发阶段。
+> ***“Manage the information you take in every day just like you manage your diet.”***  
+> **像管理日常饮食一样，管理你每天摄入的信息。**
 
-目前可以接收扩展或导入数据、保存到 SQLite、分页查看已保存记录，并按需尝试文本分类、情感标签和相邻文本相似度分析。实验结果没有经过足以支持“健康等级”“心理状态”或“信息茧房诊断”的验证。
+无论是硬核文章、深度影评、兴趣攻略还是日常资讯——不以“是不是在学习”论高低，<br/>只帮你看清吃进脑子里的是**细嚼慢咽的原切好内容**，还是刷完只剩空虚烦躁的**超加工碎片零食与情绪高盐垃圾**。
 
-## 项目介绍与迭代路线
+[![Platform](https://img.shields.io/badge/平台-Windows%2010%2F11-0078D6?style=flat-square)](#3-分钟装好跑起来)
+[![Browser](https://img.shields.io/badge/扩展-Chrome%20MV3-10B981?style=flat-square)](#3-分钟装好跑起来)
+[![Privacy](https://img.shields.io/badge/隐私-100%25%20本地运行-38BDF8?style=flat-square)](#隐私与统计边界)
+[![Search](https://img.shields.io/badge/检索-SQLite%20FTS5%20%2B%20256D%20向量-818CF8?style=flat-square)](#它能帮你做什么)
 
-- [项目概览](docs/PROJECT_OVERVIEW.md)：面向评审、求职和首次了解项目的定位、用户场景、当前可用能力与限制。
-- [系统架构](docs/ARCHITECTURE.md)：说明 Chrome 扩展、本地 FastAPI 服务、SQLite、前端和实验分析链路如何协作。
-- [路线图](docs/ROADMAP.md)：按 0–3、3–6、6–12 个月拆分目标、验收门槛和未承诺事项。
+[为什么做它](#为什么做它) · [核心功能](#它能帮你做什么) · [界面速览](#界面速览) · [3 分钟上手](#3-分钟装好跑起来) · [隐私与边界](#隐私与统计边界) · [开发者折叠区](#开发者与进阶文档)
 
-当前更准确的产品表述是：**可本地运行的 Windows + Chrome 信息饮食管理软件开发预览**。记录采集、查看、备份/恢复和删除属于稳定基础；分类、情感、相似度和综合指标属于实验性分析，必须与真实模型验收分开描述。后续质量迭代默认保留现有科技风界面、动效、四图布局、主题控制和右侧抽屉，只调整必要的数据接线、错误语义和验证说明。
+</div>
 
-第三轮增加了本机管理/采集密钥、来源与权限检查、页面记录备份、逐条/全部删除和事务恢复。**升级后需要分别给界面和扩展填写密钥，默认数据库位置也已改变**，详见下方升级说明。
+<br/>
 
-## 当前界面与数据口径
+![Information Diet Manager 主舞台与 256 维语义共鸣星图](docs/assets/showcase-observatory-dark.png)
 
-- **保留原外观**：恢复 `4d0bcd9` 的科技风首页、动效、四图布局与右侧抽屉。中英文、主题、高亮色、字体继续位于右上角齿轮；密钥连接、备份、恢复、删除也收进此设置面板，见 [本轮恢复说明](docs/ui-restoration-2026-09-26.md)。
-- **已保存记录**：从 `/items` 读取带时间的记录快照，每页 50 条，可加载更多。新记录在刷新或重开抽屉后加入。记录按页面去重，不等于访问次数、精确阅读时长或完整浏览历史。
-- **近 7 天实验分析**：只有点击按钮才请求 `/dashboard/visualization?days=7&force=true`，重新计算而不是复用旧缓存。分析范围是最近 7×24 小时，日趋势按 UTC；时间窗口可能跨 8 个日历日期。
-- **明确状态**：没有数据、样本不足、分析不可用、分析失败分别显示。缺失指标不补零，不生成固定评分、处方或虚构逐条情感标签。
-- **快照与覆盖范围**：图表来自同一次分析；新记录不会自动加入。超过分析行数上限时提示只读取最早的一部分。
-- **最低样本量**：实验界面目前为 5 条，这是运行门槛，不代表统计充分性或模型准确性保证；各指标的有效数量另行披露。
+---
 
-## 项目结构
+## 为什么做它
 
-```text
-chrome-extension/             Chrome Manifest V3 扩展
-scripts/                      后端与命令行分析启动脚本
-src/backend_api/              统一后端入口，转接现有 hyh 实现
-src/analysis_engine/          统一分析入口，转接现有 lsj 实现
-frontend/                     Vue 3 + Vite + ECharts 界面
-  src/dashboard-data.js       响应校验、日期对齐与指标转换
-  src/local-api.js            仅内存保存密钥的本机 API 客户端
-  tests/                      前端行为测试
-src/hyh/                      FastAPI + Pydantic + SQLite
-  app.py                      接收、查询与分析编排
-  security.py                 密钥、来源、进程与请求边界
-  data_management.py          事务删除与页面记录备份/恢复
-  CONTRACT.md                 API 契约及当前限制
-  tests/                      隔离 SQLite 的 HTTP 契约测试
-src/lsj/                      数据获取、分类、情感、相似度和评估代码
-  requirements.txt            实验分析依赖清单（尚未完整锁定或验证）
-docs/                         审查记录与分轮改进说明
-```
+查资料顺手开了十几个标签页，回过神来已经在热搜和短视频里泡了半小时；收藏夹塞满“稍后阅读”，却再也没打开过；翻看浏览器自带的历史记录，满屏只有冷冰冰的时间戳和标题，根本分不清哪篇认真读完过、哪篇只是点开三秒就关掉了。
 
-当前源码树不再分发根目录 `node_modules`、废弃根 npm 清单或旧 `src/hyh/data/idm.sqlite3`。现有本机文件仅取消 Git 跟踪，未删除或改写；历史提交仍可能包含它们。安装依赖请使用 `frontend/` 和 `chrome-extension/` 的锁文件，勿打包整个工作目录。路径门禁和发布边界见 [仓库卫生记录](docs/repository-hygiene-2026-10-03.md)。
+我们每天都能在手表上看到步数、心率和卡路里，唯独对大脑每天吃进去的信息毫无概念。
 
-**旧克隆升级前先备份自有旧库**：上面的保留保证只适用于本次执行清理的工作区。其他旧克隆拉取删除提交时，Git 可能移除未修改的旧跟踪文件；若仍使用 `src/hyh/data/idm.sqlite3`，请先将需要的数据备份到仓库外，再更新并通过 `IDM_DB_PATH` 指向自己的数据库。默认的每用户数据库不在仓库中，不受此 Git 变更影响。
+**Information Diet Manager** 是一套完全运行在你自己电脑上的桌面小工具（Windows 托盘程序 + Chrome 扩展）：不需要注册账号，不往任何云端传数据。扩展在后台静默记下前台页面的停留时长与阅读进度，工作台把它们整理成直观的图表、语义星图和消化胶囊。
 
-## 本地开发启动（PowerShell）
+---
 
-下面先启动记录存储与界面，不要求下载机器学习模型。本轮锁定和验证环境为 Windows AMD64、CPython 3.12、Node.js 24；浏览器自动化使用锁定 Playwright 提供的 Chrome for Testing 151。日常 Chrome 是首要支持目标，尚未建立完整浏览器版本或其他平台兼容矩阵。
+## 它能帮你做什么
 
-从项目根目录执行：
+### 1. 看清今天是“读进去了”，还是“光划过去了”
+主页顶部的**认知代谢三环**直接根据前台停留时长、短促跳切比例和阅读话题分布计算得出；右侧配有一条支持逐小时悬停读数的 **24 小时阅读节律光谱**，几点钟最容易陷入碎片狂刷、哪个时段最能沉下心读长文，一眼就能对上号。紧接着展开一张**信息饮食简报回执**，直接把半途未读完的长文、跨界共鸣桥与深读主力站点列成可点击磁贴，并支持一键复制 Markdown 周报或生成本地分享签。
+
+### 2. 把读过的文章连成一片 256 维语义星图
+每篇归档网页都会生成一组 256 维双语语义向量，投射成主页右侧的**语义共鸣星图**。
+- **跨界连线**：不同网站或不同主题但内容暗合的文章，会用青色虚线连起“共鸣桥”。
+- **按主题聚焦**：点击左侧圆环上的任意扇区（如「学习」或「工具」），星图会高亮该主题下的全部星点并展开文章标题，同时标出与它相连的跨领域文章；点任意一颗星，就能直接在右侧抽屉定位原文。
+
+### 3. 会“消化”的阅读足迹，告别流水账
+打开右侧阅读足迹抽屉，所有归档页面会自动按阅读深度归入四类视角：
+- **深读沉淀**：停留够久、滚到底部的长文，标上翠绿色完读进度条；
+- **待续读**：读了三五分钟但停在半截（例如 `读至 62%`）的文章，留着下次接着看；
+- **浅层掠影**：点开十来秒就划走的碎片页面，自动折叠成窄条，不占视线；
+- **双向动态标签**：切换分类或点选多个 `#标签` 时，顶部三色消化条、累计阅读时长与可用标签计数都会实时联动；点一下「双列画廊」还能展开成 `840px` 宽屏卡片墙。
+
+### 4. 旧文自动唤醒 & `Ctrl+K` 即输即搜
+- **历史共鸣回顾**：今天读到一篇新文章，主页会自动从几天前的旧归档里翻出内容呼应的旧文——哪怕一篇是中文博客、一篇是英文文档，也能靠双语向量对上。
+- **顶部搜索幕布**：在任何界面按下 `Ctrl+K`（或 `⌘K`）拉下顶部通栏搜索框，支持精确筛选、BM25 全文匹配、256 维语义相近检索以及 RRF 混合排序，输入满两个字即实时预览结果。
+
+### 5. 随身信息饮食表、净菜过滤与可选 AI 信息营养师
+- **净菜自动免录 & 标签提纯**：扩展默认跳过搜索引擎结果页、登录结算页与纯推荐流首页，只收录真正打开阅读的内容，并从文章元信息与标题中自动提炼 1–4 枚干净话题标签，告别空荡荡的无标签流水账。
+- **随身饮食表弹窗**：点开浏览器右上角扩展图标，一眼看清当前站点处于「正常收录」「净菜自动跳过」还是「不记录此站」，支持**一键将当前站点加入/移出免记录名单**、**一键直达本地工作台**，以及随时切换「均衡膳食 / 原切深读 / 风味漫游 / 低钠清淡」四档食谱；遇到连续快刷或偏离食谱时，页面右上角只会轻轻浮出一枚节律胶囊提醒，绝不粗暴锁死网页。
+- **可选 AI 信息营养师（本机离线 Ollama / BYOK）**：默认完全关闭；需要更细腻的长文剖析时，可在「偏好设置 → 分析与引擎」一键连接**本机离线 Ollama 模型**（零数据上云）或填入自定义兼容接口密钥，为深读与待续读文章生成结构化「信息营养成分表」（食材成色、情绪盐分、一句话核心精粹与消化建议）。
+
+---
+
+## 界面速览
+
+> 以下截图均由本地合成测试数据渲染，不含任何真实个人浏览记录。支持「深空黑曜」与「晨光浅色」双主题切换。
+
+| 晨光浅色 · 信息饮食回执与精修四图总览 | 单主题 256 维星群聚焦与跨界共鸣桥 |
+| :---: | :---: |
+| ![晨光浅色总览与饮食回执](docs/assets/showcase-receipt-light.png) | ![单主题星群聚焦](docs/assets/showcase-constellation-light.png) |
+| **`840px` 双列消化画廊 · 完读进度与动态标签联动** | **`Ctrl+K` 顶部搜索幕布 · 混合检索实时预览** |
+| ![双列消化画廊](docs/assets/showcase-digestion-gallery.png) | ![顶部搜索幕布](docs/assets/showcase-curtain-search.png) |
+
+---
+
+## 3 分钟装好跑起来
+
+当前版本面向 **Windows 10 / 11（64 位）+ Chrome 浏览器**。不需要下载几个 G 的机器学习模型，开箱就能跑满全部图表和检索。
+
+### 方式一：双击一键自举启动（推荐）
+
+1. 确保电脑已安装 **Python 3.12**（如果直接下载包含 `runtime\python` 的**免安装便携版压缩包**，连 Python 和 Node.js 都无需安装）；
+2. 直接双击仓库根目录下的 **`Start-IDM-Desktop.bat`**：
+   - 首次运行时会自动创建 `.venv`、按 SHA-256 哈希锁安装最小依赖、校验前端静态资源并完成本机健康自检；
+   - 右下角系统托盘会驻留图标，并自动弹出已完成免密解锁的信息饮食工作台。
+
+### 方式二：命令行手动初始化（适合开发者）
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r requirements/locks/installer.txt
 .\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r requirements/locks/runtime-windows-py312.txt
-
-# 默认使用当前 Windows 用户的 LocalAppData 数据目录
-.\.venv\Scripts\python.exe scripts/run_backend.py
+.\.venv\Scripts\python.exe scripts/run_desktop.py
 ```
 
-根 `requirements-runtime.txt` / `requirements-test.txt` 是维护者的直接依赖输入；常规安装使用上述完整哈希锁。锁定范围、更新流程及安装与审计集合校验见 [Python 依赖锁说明](docs/python-locks-2026-10-03.md)。已有环境若混入模型或其他工具，请另建干净环境执行验收，不要据此卸载自己的工具。
+### 第二步：挂上 Chrome 随身信息饮食表扩展
 
-另开终端启动前端：
+1. 在 Chrome 地址栏输入 `chrome://extensions/`，打开右上角**开发者模式**；
+2. 点击**加载已解压的扩展程序**，选中项目下的 `chrome-extension` 文件夹（也可右键右下角托盘图标 → 点击**「打开浏览器扩展目录」**直接定位）；
+3. 点击浏览器右上角扩展图标，点一下**「一键握手配对本机工作台」**并在弹出的系统确认框点「是」，再点右上角「开启」即可。
+
+---
+
+## 隐私与统计边界
+
+把浏览记录交给软件是一件需要信任的事，所以我们把边界定得很死：
+
+- **数据只留在本地**：SQLite 数据库与凭证默认保存在当前 Windows 用户的 `%LOCALAPPDATA%\InformationDietManager\` 目录下，后端服务仅监听本机回环地址 `127.0.0.1`，不联网上传，也不提供公网访问接口。你可以在右上角「偏好设置 → 数据与备份」中随时导出带 SHA-256 校验的 JSON 备份、删除单条记录或清空整库。
+- **采集克制且权限隔离**：扩展新装默认关闭；开启后只记录可见的顶层 HTTP/HTTPS 页面，自动跳过无痕窗口、本地开发地址、含密码输入框的页面以及你列入黑名单的域名（建议把邮箱、网银和内部后台加进去），正文最多截取前 1,000 字符并剔除表单区域。扩展使用的采集凭证只有“写入”权限，无法读取、导出或删除已有数据库内容。
+- **统计坦诚，不装神弄鬼**：停留时长与滚动深度来自浏览器实测；而主题分类、情绪倾向、相邻同质度与 256 维向量投影均明确标为**实验统计**（支持零重依赖直接运行，也支持通过 `scripts/export_onnx_models.py` 自行挂载本地 INT8 `ONNX` 模型）。样本不足 5 条或某天没有观测数据时直接留白，绝不拿 `0%` 硬凑平滑曲线，也不构成任何心理状态或临床意义上的“健康诊断”。
+
+---
+
+## 开发者与进阶文档
+
+当前版本处于本地开发预览阶段（Windows + Chrome 首要支持，跨平台兼容、逐站细粒度授权与真实模型准确率验收仍在持续完善中）。
+
+<details>
+<summary><strong>🛠️ 我想改代码、单独联调前后端或跑自动化测试（点击展开）</strong></summary>
+
+<br/>
+
+**分离启动后端与前端开发服（热更新联调）：**
 
 ```powershell
+# 终端 1：仅启动本机 API 服务（默认监听 http://127.0.0.1:8000）
+.\.venv\Scripts\python.exe scripts/run_backend.py
+
+# 终端 2：启动 Vite 前端开发服（固定 5173 端口）
 cd frontend
 npm ci
 npm run dev -- --host 127.0.0.1 --strictPort
 ```
 
-打开终端打印的前端地址。服务首次启动会创建两把不同的随机密钥，并且**只打印密钥文件路径，不打印密钥值**。打开该本地文件，点击界面右上角齿轮，将 `admin_token` 的值粘贴到“连接本机服务”中的“本机管理密钥”；将 `collector_token` 的值粘贴到扩展设置。前端密钥仅保存在当前页面内存，刷新后需要重新连接。不要把密钥写进 URL、前端环境变量、截图或 Git。
+> 分离模式下，首次启动后端会在 `%LOCALAPPDATA%\InformationDietManager\idm.credentials.json` 生成本机密钥文件（终端只打印路径，不打印密钥明文）。打开该文件，把 `admin_token` 粘贴进网页右上角齿轮的「本机连接」即可解锁。需要作废旧密钥时，先停止服务再运行 `.\.venv\Scripts\python.exe scripts/rotate_local_keys.py`。
 
-默认数据库是 `%LOCALAPPDATA%\InformationDietManager\idm.sqlite3`，密钥文件在旁边，名为 `idm.credentials.json`。父目录会自动创建。可通过 `IDM_DB_PATH` 覆盖路径；请使用当前用户的私有 NTFS 目录，不要使用共享、网络或公开同步目录。Windows 密钥文件仅给当前用户及 SYSTEM 显式权限；SQLite 和下载的备份没有应用层加密。
-
-`LOCALAPPDATA` 缺失或为空白时，默认位置回退至当前用户的 `~/.local/share/InformationDietManager/`。显式设置的 `IDM_DB_PATH` 为空白或指向已有目录会明确报错，不会悄悄改开另一份数据库。初始化语句整体提交或回滚，未知旧表结构不会自动迁移，详见 [数据库路径与初始化](docs/database-initialization-2026-10-03.md)。
-
-数据库不能与派生的进程锁文件重名，例如 `records.lock`；启动和密钥轮换会在创建文件前拒绝这种配置。同目录的 `records.sqlite3` 与 `records.db` 仍共用 `records.lock` 和 `records.credentials.json`，运行独立实例请使用不同文件主名或目录，详见 [锁路径保护与兼容边界](docs/database-lock-paths-2026-10-03.md)。
-
-前端默认连接 `http://127.0.0.1:8000`；可参考 `frontend/.env.example` 设置 `VITE_API_BASE_URL`，只允许回环地址，修改后重启或重建前端。默认允许的界面来源为 `localhost` / `127.0.0.1` 的 HTTP 5173、4173 端口。如改前端端口，须在启动后端前设置 `IDM_FRONTEND_ORIGINS` 为对应的完整来源，多个值以逗号分隔；不允许通配符或远程来源。使用 `--strictPort` 可避免 Vite 自动换端口造成连接失败。
-
-启动器只监听 `127.0.0.1`，默认单进程且不热重载；开发时可显式加 `--reload`。不要公开代理此服务。同一数据库只允许一个 IDM 服务进程。在线 `/docs`、`/redoc`、`/openapi.json` 已关闭，接口说明见 [API 契约](src/hyh/CONTRACT.md)。
-
-### 从旧版本升级
-
-旧数据库不会自动迁移或删除。若之前没有设置 `IDM_DB_PATH`，旧版本使用的是 `src/hyh/data/idm.sqlite3`；新版本会打开上述用户目录中的数据库，因此首次看到空列表不代表旧数据被删除。当前源码树已取消跟踪旧数据库，已有本机旧文件未删除；历史提交仍可能包含它，历史清理尚未完成。
-
-需要迁移时，先暂停扩展并备份原数据库文件；停止后端，将 `IDM_DB_PATH` 暂时设为旧文件的完整路径，用新后端和新生成的管理密钥下载页面记录备份。再停止后端，移除该环境变量或改成新的私有路径，重启后用新路径对应的管理密钥执行“替换恢复”。恢复会覆盖目标中的全部页面记录。超过 10,000 条 / 20 MiB 或不满足当前字段契约的旧记录会明确拒绝，不能把这一途径视为任意历史数据库的自动迁移工具。
-
-已将三个已知历史 SQL 结构纳入合成升级回归，覆盖数据保留、重复初始化和认证备份；精确版本及未覆盖情况见 [历史数据库结构兼容范围](docs/database-compatibility-2026-10-03.md)。这不保证未知改表或损坏文件可升级。
-
-扩展需在 `chrome://extensions/` 重新加载并保存 `collector_token`。升级保留有效开关和待同步队列；未填密钥时不会发送，已开启的采集仍可能把新记录留在扩展本地。
-
-### 备份、删除与密钥轮换
-
-连接后可在右上角设置面板下载页面记录备份、删除单条/全部记录、从备份替换恢复。单条删除从已加载记录中选择，更多记录可先在右侧抽屉加载。删除或恢复前先暂停扩展并清空待同步队列，避免旧内容重新上传；浏览新页面后仍可再次采集。删除会同时清空分析缓存，不能删除已经下载到其他位置的备份，也不保证磁盘取证级擦除。
-
-备份是包含网页内容的明文 JSON，带格式版本和 SHA-256 校验，最多 10,000 条 / 20 MiB。校验用于发现意外损坏，不是防篡改签名。备份不含密钥、扩展队列和分析历史；恢复重新生成内部 ID、创建时间和向量。格式错误、重复页面或写入失败会回滚整个恢复事务。连接中断时操作可能已经提交，需刷新核对后再决定重试。
-
-需要撤销旧密钥时，先停止使用同一数据库的服务，然后运行：
+**运行本地契约单测与真实浏览器 E2E 测试（全部使用临时库与合成数据，不碰个人库）：**
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/rotate_local_keys.py
-```
-
-加 `--help` 或 `-h` 只显示帮助；未知参数会被拒绝，这些情况都不会轮换密钥或创建数据目录。
-
-重启服务，并分别在界面和扩展更新密钥。脚本沿用 `IDM_DB_PATH`，不会修改页面记录；服务仍在运行时会拒绝轮换。高级配置可同时提供两个不同的 `IDM_ADMIN_TOKEN` / `IDM_COLLECTOR_TOKEN`，此时须自行更新这两个环境变量；不能通过空值关闭认证。详见 [安全边界与恢复说明](docs/local-security-and-recovery.md)。
-
-### Chrome 扩展
-
-打开 `chrome://extensions/`，开启开发者模式，选择“加载已解压的扩展程序”，加载项目根目录的 **`chrome-extension/`**。扩展声明最低 Chrome 120；本轮实际浏览器验证为 Windows 上的 Chrome for Testing 151，并未验证所有中间版本。
-
-新安装默认关闭。在弹窗中确认本机接口、排除敏感域名，再明确开启；已有有效开关设置会保留。无效旧配置迁移为安全默认值并暂停。更新扩展后请刷新原有网页，使新版内容脚本生效。
-
-只向扩展填写 `collector_token`，不要填写管理密钥。有效采集密钥只允许提交记录和检查自身角色，无权读取、删除、导出或分析已有数据。它保存在扩展的受限本地存储中，并非操作系统密钥库；仅显示“已填写”不代表服务已验证。401/403 会保留记录；修正密钥或接口后可重试。
-
-- 仅采集可见的顶层 HTTP/HTTPS 页面；不采集无痕、回环地址、排除域名和含密码输入框的页面。提取前从副本移除表单及可编辑区域。
-- 保存标题与最多 1,000 字符正文；清除 URL 凭据、片段和常见令牌参数，不保存 referrer 或任意网页元数据。**这不是通用敏感信息检测**，正文、标题和其他 URL 参数仍可能含隐私，应主动排除邮箱、管理后台等网站。
-- 只向 `localhost`、`127.0.0.1` 或 `[::1]` 上的 `/collect` 发送，禁止重定向。扩展仍需要广泛的 HTTP/HTTPS 主机权限来读取用户选择浏览的页面；尚未改成逐站授权。
-- 默认队列容量 300 条，满时拒收新增并显示累计拒收次数；旧记录保留。网络失败自动退避重试；格式拒绝进入“需要处理”，不会因超过四次重试而删除。页面关闭前仍未成功入队的内容可能无法补采。
-- 只有后端明确确认“新增”或“已存在”才从队列移除。暂停保留队列；清空仅删除扩展待确认数据，不能撤回服务端已接收的请求。修改排除域名不会删除已有队列或后端数据。
-- 记录按**清理参数后的页面地址**去重，仍不保留重复访问/正文版本，也不采集准确阅读时长。不能把记录数当作访问次数或完整浏览历史。
-
-扩展数据状态保存在 `idm_state_v1`，迁移成功后移除旧存储键。降级到旧扩展不会识别新队列，暂不支持直接降级恢复；升级前如需保留关键待同步数据，应先确认完成同步。
-
-### 实验分析
-
-基础服务可以独立保存和查看记录。完整分析依赖 `src/lsj/` 中的代码、额外依赖和模型配置，目前仍存在导入及依赖问题；仅安装其 `requirements.txt` 不能视为完整推理环境已经可用。
-
-依赖缺失或分析运行失败时，界面会显示不可用/失败，保留原始记录入口。第二轮已验证合成页面采集到本地数据库的链路；真实模型推理、训练和结论有效性仍未通过验收。
-
-可选模型工具不再覆盖用户的 `HF_ENDPOINT`，也不再将缓存写死到 Administrator 目录。请在启动进程前设置 Hugging Face 缓存/端点环境；默认缓存位于当前用户目录，仅明确准备模型时创建。规则与合成验证范围见 [模型配置修复](docs/model-configuration-2026-10-03.md)。这不代表模型依赖或训练效果已验收。
-
-记录抽屉使用固定范围的游标分页：新采集记录在下一次刷新时加入，删除或恢复会使旧分页失效并重读首屏。实验统计分别披露分类、情感和相邻比较的有效数量；第一条没有前驱，不算作相似度 0。完整口径见 [记录与实验统计契约](docs/display-data-contract.md)。
-
-## 验证
-
-```powershell
-# 项目根目录：HTTP 契约与现有静态契约测试，无模型下载
-python scripts/check_repository_hygiene.py
-python -m unittest discover -s scripts/tests -p test_repository_hygiene.py -v
+# 1. 仓库卫生门禁与 Python 后端测试套件
+.\.venv\Scripts\python.exe scripts/check_repository_hygiene.py
 .\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r requirements/locks/test-windows-py312.txt
 .\.venv\Scripts\python.exe -m pytest src/hyh/tests src/lsj/tests scripts/tests -q
 
-# 扩展状态机、消息边界和内容脚本回归，无浏览器依赖
+# 2. Chrome 扩展单测与 Playwright 端到端测试
 node --test chrome-extension/tests/*.test.cjs
-
-# 扩展真实浏览器验收：独立配置、临时数据库、合成页面
 npm ci --prefix chrome-extension
-Push-Location chrome-extension
-npx playwright install chromium --no-shell
-Pop-Location
+Push-Location chrome-extension; npx playwright install chromium --no-shell; Pop-Location
 $env:IDM_TEST_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
 npm --prefix chrome-extension run test:e2e
 
-# 前端目录
-cd frontend
-npm test
-npm run build
-npm run test:e2e
+# 3. 前端单测、生产构建与 Playwright 浏览器验收
+npm --prefix frontend test
+npm --prefix frontend run build
+npm --prefix frontend run test:e2e
+
+# 4. 构建免安装 Windows 64 位便携发行包（输出至未跟踪的 build/portable/）
+.\.venv\Scripts\python.exe scripts/build_portable_windows.py
 ```
 
-测试使用临时数据库和合成密钥。模型输出相关契约测试使用合成结果，与真实推理验收分开记录。扩展与前端验收共用 `chrome-extension` 中锁定的 Playwright 和下载的 Chrome for Testing，不会操作日常 Chrome 配置；它们会在系统临时目录保留合成资料，截图和结果分别写入被 Git 忽略的 `output/playwright/round2/` 和 `output/playwright/display-correctness/`。前端浏览器测试会启动临时后端、构建并服务真实生产页面。
+</details>
 
-Windows CI 会执行上述 Python、扩展与前端单元/浏览器测试及构建，并通过官方服务审计前端、扩展和最小 Python 环境的完整依赖树；查询或解析失败也会阻断。最新结果与后续优先级见 [质量状态](docs/quality-status-2026-11-26.md)；依赖范围见 [依赖审计记录](docs/dependency-security-2026-10-03.md)。历史基线见 [第三轮](docs/round-3-improvements.md)、[第二轮](docs/round-2-improvements.md) 和 [第一轮](docs/round-1-improvements.md)。
+如果你对底层实现、数据口径或安全细节感兴趣，可以继续翻阅这些文档：
 
-全部检查通过后，CI 会核对提交与工作区，生成两次离线依赖清单并比较文件哈希，将清单作为该次运行的 `dependency-inventory-<完整提交SHA>` 附件保留 30 天。清单分别列出运行、测试、维护及安装工具的锁定组件，保留输入文件和扩展 Readability 源码的哈希；它不代表正式 SBOM、实际构建产物清单或模型环境验收。范围及本地命令见 [依赖清单说明](docs/dependency-inventory-2026-10-03.md)。
-
-## 当前发布边界
-
-本轮完成项、已有工程基础和后续验收条件见 [质量状态与后续清单](docs/quality-status-2026-11-26.md)。导出过滤和 CSV 契约见 [导出说明](docs/export-contract-2026-10-03.md)；大规模导出的内存边界仍待完善。
-
-当前是本地开发预览，尚未达到严格企业级发布标准。已建立基础采集可靠性、API 访问保护、页面记录删除与事务恢复及自动验收；应用和维护工具分别使用完整哈希锁及审计集合校验。逐站权限、保留周期、重复访问模型、真实算法验收、模型依赖锁定、许可证和发布治理仍未完成。现有安全机制不防御同一用户权限的恶意进程、已被控制的浏览器或操作系统。`/analyze/run` 和 `/dashboard/summary` 统一统计所有已保存页面；`/analyze/run_full` 只保存自身分析窗口，不能覆盖全局数量。前端仍不依赖这三个旧接口，见 [旧统计接口修复](docs/legacy-statistics-2026-10-03.md)。
-
-仪表盘分析在计算期间不持有数据操作总锁或 SQLite 写锁，采集和删除可继续；删除/恢复导致版本变化时丢弃旧结果并返回 409。真实模型入口共享单任务锁，容量超限仍会返回可重试的 503。旧 `run_full` 仍需要完整样本：缺失比较等验证失败返回 422 和失败任务，不再伪装成功或因该输入条件返回 500；其旧综合评分尚未验收。
-
-## 开发工作流
-
-每完成一轮独立修复，运行相应验证、检查待提交差异，然后提交并推送到 `origin`。推送前同步远端更新并保留已有工作；不提交真实浏览数据、密钥或临时诊断产物。具体协作约定见 [AGENTS.md](AGENTS.md)。
-
-统一入口也可通过 `python scripts/run_backend.py` 和 `python scripts/run_analysis.py --help` 使用；离线分析 CLI 同时接受前端 `records` 与后端导出/备份 `items` JSON，输入信封中的 `options` 必须是对象，`include_emotions` 和 `detailed` 必须使用 JSON 布尔值。显式传入的模型路径加载失败会终止本次分析并返回失败状态。默认标准输出和 `--output_format json` 文件都使用同一份 `{mode, summary, records, report}` 结果契约；Markdown/HTML 文件仍输出面向阅读的报告。输出使用严格 JSON，缺失或非有限测量不会伪造成 `0`；历史 `src.hyh` / `src.lsj` 入口为兼容保留。
+- [项目概览](docs/PROJECT_OVERVIEW.md) — 产品定位、完整能力清单与当前限制
+- [系统架构](docs/ARCHITECTURE.md) — Chrome 扩展、FastAPI、SQLite 与实验分析管线如何协作
+- [数据与展示契约](docs/display-data-contract.md) — 游标分页快照、缺失值留白与有效样本量披露规则
+- [安全边界与恢复说明](docs/local-security-and-recovery.md) — 双密钥隔离、备份恢复事务与旧版数据迁移方法
+- [API 契约](src/hyh/CONTRACT.md) · [迭代路线图](docs/ROADMAP.md) · [协作规范](AGENTS.md)

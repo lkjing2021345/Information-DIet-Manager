@@ -1,4 +1,4 @@
-/* Production UI + real protected API, temporary data and synthetic capability keys. */
+/* Production Spatial Liquid Glass UI + real protected API, temporary data and synthetic capability keys. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -43,6 +43,7 @@ function command(args, options, executable = process.execPath) {
     child.on('error', reject); child.on('exit', code => code === 0 ? resolve() : reject(new Error(output)));
   });
 }
+
 async function run() {
   const uiPort = await listen(ui), uiOrigin = `http://127.0.0.1:${uiPort}`;
   const probe = http.createServer(); const apiPort = await listen(probe); await close(probe);
@@ -57,8 +58,6 @@ async function run() {
   await until(async () => { try { return (await fetch(api + '/health')).ok; } catch { return false; } }, 'backend');
   for (let i = 0; i < 2; i++) assert.equal((await fetch(api + '/collect', { method: 'POST', headers: { Authorization: 'Bearer ' + collector, 'Content-Type': 'application/json' },
     body: JSON.stringify({ url: 'https://example.invalid/' + i, title: 'Synthetic page ' + i, text: 'Synthetic content', tags: ['W'.repeat(40)], ts: Date.now(), source: 'plugin' }) })).status, 200);
-  // Seed legal historical values directly in this disposable database: normal
-  // collection truncates text, so it cannot create the long-text restore case.
   await command(['-c', [
     'import sqlite3, sys',
     'from src.hyh.utils import normalize_text, sha256_hex',
@@ -76,71 +75,79 @@ async function run() {
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await page.goto(uiOrigin); await page.locator('.tech-header h1').waitFor();
   await page.evaluate(() => document.fonts.ready);
+
   const settingsPanel = page.locator('.settings-panel');
+  const spotlightModal = page.getByTestId('spotlight-modal');
   const savedTotal = page.getByTestId('saved-total');
-  const showSettings = async () => {
+  const showSettings = async (tab = null) => {
     if (!await settingsPanel.isVisible()) await page.getByTestId('settings-toggle').click();
     await settingsPanel.waitFor({ state: 'visible' });
+    if (tab) await settingsPanel.getByTestId('pref-tab-' + tab).click();
   };
   const hideSettings = async () => {
-    if (await settingsPanel.isVisible()) await page.getByTestId('settings-toggle').click();
+    if (await settingsPanel.isVisible()) await settingsPanel.getByTestId('pref-close').click();
     await settingsPanel.waitFor({ state: 'hidden' });
   };
+
+  assert.equal(await page.getByTestId('ambient-canvas').count(), 1, 'Bioluminescent particle canvas mounted');
   assert.equal(await page.getByTestId('records-toggle').isDisabled(), true);
   assert.equal(await savedTotal.textContent(), '—');
   assert.equal(await settingsPanel.isVisible(), false);
   assert.equal(await page.locator('.dashboard-grid > .tech-card').count(), 4);
   assert.equal(await page.locator('.dashboard-grid .chart-container').count(), 4);
   const chartBounds = await page.locator('.dashboard-grid > .tech-card').evaluateAll(cards => cards.map(card => {
-    const rect = card.getBoundingClientRect(); return { x: rect.x, y: rect.y };
+    const rect = card.getBoundingClientRect(); return { x: rect.x, y: rect.y, width: rect.width };
   }));
   assert.ok(chartBounds[0].x < chartBounds[1].x && Math.abs(chartBounds[0].y - chartBounds[1].y) < 2);
+  assert.ok(chartBounds[1].width > chartBounds[0].width, 'Asymmetric 5:7 Apple Bento top row verified');
   assert.ok(chartBounds[2].y > chartBounds[0].y && Math.abs(chartBounds[2].x - chartBounds[0].x) < 2);
   await page.screenshot({ path: path.join(artifacts, 'disconnected.png'), fullPage: true });
-  pass('production page renders disconnected; no private records are loaded');
+  pass('Spatial Liquid Glass Bento page renders disconnected with ambient particle field; no private records loaded');
 
-  // Focus/hover auto-scrolling can change viewport coordinates without a
-  // layout change (including the dashboard's overflow container on Windows).
-  // Compare all three siblings in their shared layout coordinate system;
-  // actual repositioning or resizing still fails these exact assertions.
   const homeLayout = () => page.locator('.tech-header, .summary-card, .dashboard-grid').evaluateAll(elements => elements.map(element => ({
     x: element.offsetLeft, y: element.offsetTop, width: element.offsetWidth, height: element.offsetHeight,
   })));
   const gridBeforeSettings = await homeLayout();
-  await showSettings();
+  await showSettings('connection');
   assert.equal(await settingsPanel.getByTestId('admin-key').count(), 1);
-  assert.deepEqual(await homeLayout(), gridBeforeSettings, 'Opening settings must not reposition or resize the home layout');
+  assert.deepEqual(await homeLayout(), gridBeforeSettings, 'Opening modal preferences must not reflow the home Bento layout');
   await hideSettings();
   assert.equal(await page.getByTestId('admin-key').isVisible(), false);
-  const gridAfterSettings = await homeLayout();
-  assert.deepEqual(gridAfterSettings, gridBeforeSettings);
-  pass('original four-chart cyber dashboard remains in place; settings toggle does not relayout the home page');
+  assert.deepEqual(await homeLayout(), gridBeforeSettings);
+  pass('modal preferences sheet opens cleanly over Bento stage without reflowing home layout');
 
-  await showSettings();
+  await showSettings('appearance');
   const language = settingsPanel.locator('#ui-language');
   const font = settingsPanel.locator('#ui-font');
   const color = settingsPanel.locator('#ui-color');
   await color.evaluate(input => { input.value = '#19d8ff'; input.dispatchEvent(new Event('input', { bubbles: true })); });
   await until(async () => await page.locator('.dashboard-container').evaluate(element => getComputedStyle(element).getPropertyValue('--primary-color').trim()) === '#19d8ff', 'custom theme color');
-  await font.selectOption("'Courier New', Courier, monospace");
-  await until(async () => (await page.locator('.dashboard-container').evaluate(element => getComputedStyle(element).fontFamily)).includes('Courier'), 'custom font');
+  await font.selectOption("'JetBrains Mono', 'Cascadia Code', 'Courier New', monospace");
+  await until(async () => (await page.locator('.dashboard-container').evaluate(element => getComputedStyle(element).fontFamily)).includes('JetBrains Mono'), 'custom font');
   await language.selectOption('en');
   await settingsPanel.getByRole('heading', { name: 'System UI Engine', exact: true }).waitFor();
   await language.selectOption('zh');
   await settingsPanel.getByTestId('theme-toggle').click();
   await until(async () => await page.locator('.dashboard-container.light-mode').count() === 1, 'light mode');
+  await font.selectOption("'Segoe UI', 'Microsoft YaHei', sans-serif");
   await hideSettings();
   await page.screenshot({ path: path.join(artifacts, 'light-home.png'), fullPage: true });
-  await showSettings();
+  await page.getByTestId('spotlight-toggle').click();
+  await spotlightModal.waitFor({ state: 'visible' });
+  await delay(360);
+  await page.screenshot({ path: path.join(artifacts, 'spotlight-light-curtain.png') });
+  await page.keyboard.press('Escape');
+  await spotlightModal.waitFor({ state: 'hidden' });
+  await showSettings('appearance');
   await settingsPanel.getByTestId('theme-toggle').click();
   await until(async () => await page.locator('.dashboard-container.light-mode').count() === 0, 'dark mode');
-  await color.evaluate(input => { input.value = '#00f3ff'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await color.evaluate(input => { input.value = '#38bdf8'; input.dispatchEvent(new Event('input', { bubbles: true })); });
   await font.selectOption("'Segoe UI', 'Microsoft YaHei', sans-serif");
-  await settingsPanel.evaluate(element => { element.scrollTop = 0; });
-  await delay(600); // Let the original theme transition finish before the visual review screenshot.
-  await page.screenshot({ path: path.join(artifacts, 'original-settings.png'), fullPage: true });
-  pass('original theme color, font, language and light/dark controls still update the dashboard');
+  await delay(400);
+  await page.screenshot({ path: path.join(artifacts, 'preferences-appearance.png'), fullPage: true });
+  pass('Daylight Quartz / Obsidian Dark optical themes, accent spectrum, typography and language controls update live');
 
+  await showSettings('connection');
   await page.getByTestId('admin-key').fill(collector); await page.getByTestId('connect').click();
   await page.getByText('连接失败：', { exact: false }).waitFor();
   assert.equal(await page.getByTestId('disconnect').count(), 0);
@@ -150,20 +157,21 @@ async function run() {
   assert.equal(await page.getByTestId('admin-key').count(), 0);
   assert.equal(await page.evaluate(key => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, url: location.href }).includes(key), admin), false);
   pass('admin key pairs, loads real records and is absent from browser storage and URL');
-  const managementControls = ['disconnect', 'backup', 'restore-file', 'restore', 'delete-all', 'refresh-records', 'delete-record-id', 'delete-record'];
-  for (const control of managementControls) {
-    assert.equal(await settingsPanel.getByTestId(control).count(), 1);
+
+  assert.equal(await settingsPanel.getByTestId('disconnect').isVisible(), true);
+  await showSettings('vault');
+  const vaultControls = ['backup', 'restore-file', 'restore', 'delete-all', 'refresh-records', 'delete-record-id', 'delete-record'];
+  for (const control of vaultControls) {
+    assert.equal(await settingsPanel.getByTestId(control).isVisible(), true, `Vault control ${control} visible in Data Vault tab`);
   }
   await hideSettings();
-  for (const control of managementControls) {
+  for (const control of ['disconnect', ...vaultControls]) {
     assert.equal(await page.getByTestId(control).isVisible(), false);
   }
   await page.screenshot({ path: path.join(artifacts, 'connected-home.png'), fullPage: true });
-  await showSettings();
-  pass('connection and maintenance controls are contained in the original settings panel and hidden on the home page');
+  pass('segmented Preferences tabs isolate connection and Data Vault controls off the home canvas');
 
-  // A real SQLite publication fault, with fewer than five records so optional
-  // inference is never loaded. The API response itself is not intercepted.
+  // Real SQLite publication fault
   const publicationState = path.join(temp, 'publication-state.json');
   const publicationFault = action => command(['-c', [
     'import json, pathlib, sqlite3, sys',
@@ -183,7 +191,6 @@ async function run() {
   const historyBeforeFailure = await (await fetch(api + '/analyze/history', { headers })).json();
   await publicationFault('install');
   try {
-    await hideSettings();
     const failedResponse = page.waitForResponse(response => response.request().method() === 'GET'
       && response.url().startsWith(api + '/dashboard/visualization?'));
     await page.getByTestId('run-analysis').click();
@@ -192,9 +199,6 @@ async function run() {
     assert.equal((await response.allHeaders())['access-control-allow-origin'], uiOrigin);
     await until(async () => (await page.getByTestId('analysis-status').textContent()).includes('分析请求失败')
       && !(await page.getByTestId('run-analysis').isDisabled()), 'real publication failure rendered');
-    // The client intentionally ignores 500 bodies; Chromium may discard that
-    // unread body. Identify this request's job from the disposable DB, then
-    // inspect its public API representation instead of depending on DevTools.
     await publicationFault('inspect');
     const { job_id: failedJobId } = JSON.parse(fs.readFileSync(publicationState, 'utf8'));
     const failedJobResponse = await fetch(api + '/analyze/jobs/' + failedJobId, { headers });
@@ -215,11 +219,9 @@ async function run() {
   await page.getByTestId('run-analysis').click();
   assert.equal((await recoveredResponse).status(), 200);
   await until(async () => (await page.getByTestId('analysis-status').textContent()).includes('样本不足'), 'publication retry recovers without inventing analysis');
-  await showSettings();
   pass('real analysis publication failure shows no result, persists a failed job without private errors, and permits an honest retry');
 
-  // Synthetic analysis response checks rendering only. No model inference is
-  // exercised by this fixture; lifecycle requests below still use the real API.
+  // Synthetic analysis response checks rendering & progressive provenance disclosure
   const fixtureCategories = ['entertainment', 'learning', 'news', 'social', 'shopping', 'tools', 'other'];
   const fixtureRows = count => [
     { date: '2026-09-22', count, repeat_ratio: 0, positive_ratio: 0.5, neutral_ratio: 0.5, negative_ratio: 0 },
@@ -236,8 +238,11 @@ async function run() {
   const canvasImages = () => page.locator('.chart-container').evaluateAll(elements => elements.map(element => element.querySelector('canvas')?.toDataURL() || null));
   const emptyCanvases = await canvasImages();
   await page.route(api + '/dashboard/visualization?**', route => route.fulfill({ json: visualizationFixture }));
-  await hideSettings(); await page.getByTestId('run-analysis').click();
+  await page.getByTestId('run-analysis').click();
   await until(async () => (await page.getByTestId('analysis-status').textContent()).includes('实验统计已生成'), 'fixture analysis rendering');
+  assert.equal(await page.getByTestId('provenance-panel').isVisible(), false, 'Verbose provenance collapsed by default for clean Hero');
+  await page.getByTestId('provenance-toggle').click();
+  assert.equal(await page.getByTestId('provenance-panel').isVisible(), true, 'Provenance drawer expands on click');
   const coverageText = await page.getByTestId('analysis-status').textContent();
   assert.ok(coverageText.includes('分类有效 56/56 条') && coverageText.includes('情感有效 52/56 条')
     && coverageText.includes('日期有效 56/56 条') && coverageText.includes('相邻比较有效 48/55 对')
@@ -245,12 +250,13 @@ async function run() {
   await until(async () => (await canvasImages()).every((image, index) => image && image !== emptyCanvases[index]), 'all four charts paint the supplied fixture');
   assert.equal(await page.locator('.chart-container canvas').count(), 4);
   assert.equal(await page.locator('.dashboard-grid h2').count(), 4);
-  await delay(1000);
+  await delay(600);
   await page.screenshot({ path: path.join(artifacts, 'fixture-ready-charts.png'), fullPage: true });
+  await page.getByTestId('provenance-toggle').click();
   await page.unroute(api + '/dashboard/visualization?**');
-  await showSettings();
-  pass('synthetic analysis fixture renders all four charts and independent metric coverage with the UTC later-record comparison definition; this does not verify model inference');
+  pass('synthetic analysis fixture renders all four Bento charts and progressive-disclosure metric coverage; this does not verify model inference');
 
+  await showSettings('vault');
   const downloadPromise = page.waitForEvent('download'); await page.getByTestId('backup').click();
   const download = await downloadPromise, backupPath = path.join(temp, 'backup.json'); await download.saveAs(backupPath);
   const backup = JSON.parse(fs.readFileSync(backupPath, 'utf8')); assert.equal(backup.items.length, 2);
@@ -261,7 +267,6 @@ async function run() {
   await page.screenshot({ path: path.join(artifacts, 'connected.png'), fullPage: true });
   pass('authenticated backup downloads two page records without capability keys');
 
-  // Change only a disposable fixture's URL/hash; compare every table before cleanup.
   const conflictState = path.join(temp, 'backup-conflict-state.json');
   const conflictFixture = [
     'import hashlib, json, sqlite3, sys',
@@ -308,7 +313,7 @@ async function run() {
     assert.equal(await response.finished(), null);
     await until(async () => !(await page.getByTestId('backup').isDisabled())
       && !(await page.getByTestId('refresh-records').isDisabled()), 'conflicting backup rejected and maintenance released');
-    assert.equal(await page.getByTestId('data-result').textContent(), '操作结果未确认，请检查服务、备份文件并刷新核对数据；不要连续重复提交。');
+    assert.equal((await page.getByTestId('data-result').textContent()).trim(), '操作结果未确认，请检查服务、备份文件并刷新核对数据；不要连续重复提交。');
     assert.equal(rejectedBackupDownloads, 0, 'Rejected backup must not initiate a download');
     await runConflictFixture('verify');
   } finally {
@@ -319,6 +324,7 @@ async function run() {
   await until(async () => await savedTotal.textContent() === '2'
     && !(await page.getByTestId('refresh-records').isDisabled()), 'original records refreshed after fixture cleanup');
   pass('real duplicate-URL backup returns 409, shows failure without downloading, preserves every database table, and releases maintenance');
+
   await hideSettings();
   const originalBodyOverflow = await page.evaluate(() => document.body.style.overflow);
   await page.getByTestId('records-toggle').click();
@@ -345,14 +351,15 @@ async function run() {
   assert.equal(await page.getByTestId('records-toggle').evaluate(element => document.activeElement === element), true);
   assert.equal(await page.evaluate(() => document.body.style.overflow), originalBodyOverflow);
   await page.getByTestId('records-toggle').click(); await drawer.waitFor({ state: 'visible' });
-  await delay(500);
+  await delay(450);
   await drawer.hover({ position: { x: 30, y: 100 } });
-  await delay(350);
+  await delay(300);
   const hoveredBounds = await drawer.boundingBox();
   assert.ok(Math.abs(hoveredBounds.y) < 2 && Math.abs(hoveredBounds.x + hoveredBounds.width - 1280) < 2, 'Hover must not translate the fixed drawer');
   await drawer.evaluate(element => { element.scrollTop = 0; });
   await page.screenshot({ path: path.join(artifacts, 'records-drawer-top.png'), fullPage: true });
   pass('drawer traps keyboard focus, Escape restores focus and body scrolling, and long tags and overlay scrolling stay contained');
+
   await page.getByTestId('drawer-close').click();
   await page.waitForFunction(() => {
     const element = document.querySelector('.drawer-panel');
@@ -361,6 +368,7 @@ async function run() {
   await drawer.waitFor({ state: 'hidden' });
   assert.equal(await page.getByTestId('records-toggle').evaluate(element => document.activeElement === element), true);
   pass('hover leaves the drawer fixed and does not suppress its rightward exit animation');
+
   await page.getByTestId('records-toggle').click();
   await drawer.waitFor({ state: 'visible' });
   await page.locator('.drawer-overlay').click({ position: { x: 10, y: 10 } });
@@ -368,11 +376,12 @@ async function run() {
   assert.equal(await page.getByTestId('records-toggle').evaluate(element => document.activeElement === element), true);
   await page.getByTestId('records-toggle').click();
   await drawer.waitFor({ state: 'visible' });
-  pass('records open in the original fixed right-side drawer; close button and backdrop both dismiss it');
+  pass('records open in the fixed right-side drawer; close button and backdrop both dismiss it');
   assert.equal(await drawer.getByTestId('delete-record').count(), 0);
   await page.getByTestId('drawer-close').click();
   await drawer.waitFor({ state: 'hidden' });
-  await showSettings();
+
+  await showSettings('vault');
   const recordToDelete = (await (await fetch(api + '/items', { headers })).json()).items[0];
   await page.getByTestId('delete-record-id').selectOption(String(recordToDelete.id));
   page.once('dialog', dialog => dialog.accept()); await page.getByTestId('delete-record').click();
@@ -380,13 +389,14 @@ async function run() {
   const remainingRecords = await (await fetch(api + '/items', { headers })).json();
   assert.equal(remainingRecords.total, 1);
   assert.equal(remainingRecords.items.some(item => item.id === recordToDelete.id), false);
-  pass('record deletion in settings removes the chosen real ID and updates both database and visible count');
+  pass('record deletion in Data Vault removes the chosen real ID and updates both database and visible count');
 
   const damagedPath = path.join(temp, 'damaged.json'); fs.writeFileSync(damagedPath, JSON.stringify({ ...backup, sha256: '0'.repeat(64) }));
   await page.getByTestId('restore-file').setInputFiles(damagedPath); page.once('dialog', dialog => dialog.accept()); await page.getByTestId('restore').click();
   await until(async () => (await page.getByTestId('data-result').textContent()).includes('操作') && !(await page.getByTestId('restore').isDisabled()), 'damaged restore rejected');
   assert.equal((await (await fetch(api + '/items', { headers })).json()).total, 1);
   pass('damaged backup is rejected through real upload; current data survives');
+
   await page.getByTestId('restore-file').setInputFiles(backupPath); page.once('dialog', dialog => dialog.accept()); await page.getByTestId('restore').click();
   await until(async () => await savedTotal.textContent() === '2', 'restore count');
   await until(async () => !(await page.getByTestId('backup').isDisabled()), 'restored backup available');
@@ -397,8 +407,7 @@ async function run() {
   assert.deepEqual(restoredBackup.items, backup.items);
   pass('UI backup, deletion, restore and second download preserve every page field, including 1500-character text and null');
 
-  // Hold a real background response, then collect a page that only a later
-  // foreground request can see. Keep the browser's real 30-second interval.
+  // Background poll race vs drawer open
   const recordsFirstPage = url => url.origin === api && url.pathname === '/items' && !url.searchParams.has('cursor');
   let releaseBackground, backgroundFinished = false;
   await until(async () => !(await page.getByTestId('refresh-records').isDisabled()), 'restore refresh finished');
@@ -426,14 +435,13 @@ async function run() {
   assert.equal(await savedTotal.textContent(), '3', 'Late background response cannot overwrite the fresh drawer snapshot');
   pass('opening the drawer supersedes a pending real background poll and includes pages collected after its snapshot');
   await page.getByTestId('drawer-close').click(); await drawer.waitFor({ state: 'hidden' });
-  await showSettings();
+  await showSettings('vault');
   const transientRecord = (await (await fetch(api + '/items', { headers })).json()).items.find(item => item.url === duringPollUrl);
   assert.equal((await fetch(api + '/items/' + transientRecord.id, { method: 'DELETE', headers: { ...headers, 'X-IDM-Confirm': 'delete-record' } })).status, 200);
   await page.getByTestId('refresh-records').click();
   await until(async () => await savedTotal.textContent() === '2', 'polling fixture cleanup');
 
-  // An explicit settings refresh must also supersede polling. Hold both real
-  // responses to ensure the cancelled poll cannot end the new loading state.
+  // Explicit vault refresh vs background poll
   releaseBackground = undefined; backgroundFinished = false;
   await until(async () => !(await page.getByTestId('refresh-records').isDisabled()), 'cleanup refresh finished');
   await page.route(recordsFirstPage, async route => {
@@ -454,11 +462,8 @@ async function run() {
     await new Promise(resolve => { releaseManualRefresh = resolve; });
     await route.fulfill({ response });
   };
-  // Keep interception registered until both held responses finish. Two
-  // expiring routes let Playwright disable interception when the old handler
-  // ends, which can resume the new request before its test gate is released.
   await page.route(recordsFirstPage, holdManualRefresh);
-  await showSettings();
+  await showSettings('vault');
   assert.equal(await page.getByTestId('refresh-records').isDisabled(), false, 'Background polling must not disable explicit refresh');
   await page.getByTestId('refresh-records').click();
   await until(() => Boolean(releaseManualRefresh), 'manual refresh supersedes background poll');
@@ -469,13 +474,13 @@ async function run() {
   releaseManualRefresh();
   await until(async () => await savedTotal.textContent() === '3' && !(await page.getByTestId('refresh-records').isDisabled()), 'manual refresh rendered');
   await page.unroute(recordsFirstPage, holdManualRefresh);
-  pass('explicit settings refresh supersedes polling and its loading state survives late background completion');
+  pass('explicit Data Vault refresh supersedes polling and its loading state survives late background completion');
   const manualTransientRecord = (await (await fetch(api + '/items', { headers })).json()).items.find(item => item.url === duringPollUrl);
   assert.equal((await fetch(api + '/items/' + manualTransientRecord.id, { method: 'DELETE', headers: { ...headers, 'X-IDM-Confirm': 'delete-record' } })).status, 200);
   await page.getByTestId('refresh-records').click();
   await until(async () => await savedTotal.textContent() === '2', 'manual polling fixture cleanup');
 
-  // A second page must come from the protected API, not a local UI fixture.
+  // Cursor snapshot pagination
   for (let i = 2; i < 53; i++) {
     const response = await fetch(api + '/collect', { method: 'POST', headers: { Authorization: 'Bearer ' + collector, 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: 'https://example.invalid/' + i, title: 'Synthetic page ' + i, text: 'Synthetic pagination content', ts: Date.now(), source: 'plugin' }) });
@@ -488,12 +493,7 @@ async function run() {
   await page.getByTestId('refresh-records').click();
   const seededPage = await (await seededPageResponse).json();
   await until(async () => await savedTotal.textContent() === '53', 'pagination seed count');
-  // Keep settings open until openRecords closes them, so background polling
-  // cannot consume the one-shot gate intended for the drawer's fresh page.
   const previousSnapshotStatus = await page.getByTestId('records-status').textContent();
-  // Reopening requests a new first page while the previous 50 rows remain
-  // visible. Hold that real request so stale row counts cannot satisfy the
-  // readiness check; do not manufacture an API response or relax timestamps.
   let releaseDrawerRefresh;
   const firstPageUrl = url => url.origin === api && url.pathname === '/items' && !url.searchParams.has('cursor');
   await page.route(firstPageUrl, async route => {
@@ -501,12 +501,12 @@ async function run() {
     await route.fulfill({ response: await route.fetch() });
   }, { times: 1 });
   const drawerPageResponse = page.waitForResponse(response => response.request().method() === 'GET' && firstPageUrl(new URL(response.url())));
+  await hideSettings();
   await page.getByTestId('records-toggle').click();
   await until(() => Boolean(releaseDrawerRefresh), 'held real drawer refresh');
   assert.equal(await page.getByTestId('record-row').count(), 50, 'Old rows remain visible while the fresh first page is pending');
   assert.equal(await page.getByTestId('load-more').isDisabled(), true, 'Pagination cannot use the previous cursor while refreshing');
   assert.equal(await page.getByTestId('records-status').textContent(), previousSnapshotStatus);
-  // Make the two real snapshots observably different even on a fast runner.
   await until(() => Date.now() >= (Math.floor(seededPage.snapshot_at / 1000) + 1) * 1000, 'next snapshot display second');
   releaseDrawerRefresh();
   const drawerPage = await (await drawerPageResponse).json();
@@ -515,6 +515,7 @@ async function run() {
     !(await page.getByTestId('load-more').isDisabled()) &&
     await page.getByTestId('records-status').textContent() !== previousSnapshotStatus, 'fresh first drawer page rendered');
   pass('drawer refresh keeps previous rows visible but blocks pagination until the real new snapshot is rendered');
+
   const expectedSnapshotUrls = (await (await fetch(api + '/items?page_size=200', { headers })).json()).items.map(item => item.url);
   const paginationBackup = await (await fetch(api + '/data/backup', { headers })).json();
   const snapshotStatus = await page.getByTestId('records-status').textContent();
@@ -533,14 +534,14 @@ async function run() {
   assert.deepEqual(recordUrls, expectedSnapshotUrls);
   assert.equal(recordUrls.includes(arrivalUrl), false);
   pass('concurrent collection leaves every original snapshot record visible exactly once with a consistent total and end-of-pages state');
+
   await page.getByTestId('drawer-close').click(); await drawer.waitFor({ state: 'hidden' });
   await page.getByTestId('records-toggle').click();
   await until(async () => await savedTotal.textContent() === '54' && await page.getByTestId('record-row').count() === 50, 'new arrival after reopening');
   assert.equal((await displayedUrls())[0], arrivalUrl);
   pass('reopening the drawer starts a fresh snapshot and shows arrivals excluded from the previous one');
 
-  // Hold an analysis response while another client changes the records. The
-  // snapshot recovery must cancel and invalidate this older analysis request.
+  // Snapshot expiration cancels delayed analysis
   await page.getByTestId('drawer-close').click(); await drawer.waitFor({ state: 'hidden' });
   let releaseOldAnalysis;
   await page.route(api + '/dashboard/visualization?**', async route => {
@@ -549,16 +550,12 @@ async function run() {
   });
   await page.getByTestId('run-analysis').click();
   await until(() => Boolean(releaseOldAnalysis), 'held analysis request');
-  // Keyboard navigation remains available during the visual loading overlay;
-  // the record drawer sits above it and can still request its next page.
   await page.keyboard.press('Tab');
   assert.equal(await page.getByTestId('records-toggle').evaluate(element => document.activeElement === element), true);
   await page.keyboard.press('Enter');
   await drawer.waitFor({ state: 'visible' });
   await until(async () => await page.getByTestId('record-row').count() === 50 && !(await page.getByTestId('load-more').isDisabled()), 'drawer available during pending analysis');
 
-  // A second management client deletes an already-loaded row. The pending
-  // cursor must expire, and the browser must replace rather than append pages.
   const arrival = (await (await fetch(api + '/items?page_size=200', { headers })).json()).items.find(item => item.url === arrivalUrl);
   const externalDelete = await fetch(api + '/items/' + arrival.id, { method: 'DELETE', headers: { ...headers, 'X-IDM-Confirm': 'delete-record' } });
   assert.equal(externalDelete.status, 200);
@@ -568,16 +565,15 @@ async function run() {
   assert.equal((await displayedUrls()).includes(arrivalUrl), false);
   releaseOldAnalysis(); await delay(500);
   assert.ok((await page.getByTestId('analysis-status').textContent()).includes('尚未运行实验分析'));
-  assert.equal(await page.locator('.global-loading').count(), 0);
   await page.unroute(api + '/dashboard/visualization?**');
   pass('snapshot expiration cancels an older delayed analysis so its result cannot repopulate cleared charts');
+
   await page.getByTestId('load-more').click();
   await until(async () => await page.getByTestId('record-row').count() === 53, 'complete refreshed snapshot after deletion');
   assert.deepEqual(await displayedUrls(), expectedSnapshotUrls);
   assert.equal(await page.getByTestId('load-more').count(), 0);
   pass('external deletion expires the cursor, replaces loaded rows once, and preserves every surviving record without duplicates');
 
-  // Restore also expires cursors even when all restored URLs and totals match.
   await page.getByTestId('drawer-close').click(); await drawer.waitFor({ state: 'hidden' });
   await page.getByTestId('records-toggle').click();
   await until(async () => await page.getByTestId('record-row').count() === 50 && !(await page.getByTestId('load-more').isDisabled()), 'first page before external restore');
@@ -594,8 +590,6 @@ async function run() {
   assert.equal(await page.getByTestId('load-more').count(), 0);
   pass('external restore invalidates the old snapshot even at the same total and reloads replacement IDs without mixing records');
 
-  // Fault injection checks the retry bound only. All insert/delete/restore
-  // scenarios above exercised real backend responses and synthetic SQLite data.
   await page.getByTestId('drawer-close').click(); await drawer.waitFor({ state: 'hidden' });
   await page.getByTestId('records-toggle').click();
   await until(async () => await page.getByTestId('record-row').count() === 50 && !(await page.getByTestId('load-more').isDisabled()), 'first page before repeated conflict fixture');
@@ -620,13 +614,13 @@ async function run() {
   pass('repeated conflict fixture stops after one recovery request, clears expired data and supports a later manual retry');
   await page.screenshot({ path: path.join(artifacts, 'records-drawer.png'), fullPage: true });
   await page.getByTestId('drawer-close').click(); await drawer.waitFor({ state: 'hidden' });
-  await showSettings();
+  await showSettings('vault');
   pass('right-side drawer loads both real API pages, displays all 53 records once and removes the completed pagination action');
 
   const olderRecord = (await (await fetch(api + '/items?page=2&page_size=50', { headers })).json()).items.at(-1);
   assert.ok(olderRecord, 'The deletion target must come from the second real API page');
   await page.getByTestId('delete-record-id').selectOption(String(olderRecord.id));
-  await delay(31000); // Cross a real 30-second polling interval without mocking the browser clock.
+  await delay(31000);
   assert.equal(await page.getByTestId('delete-record-id').inputValue(), String(olderRecord.id));
   assert.equal(await page.getByTestId('delete-record-id').locator('option').count(), 54);
   page.once('dialog', dialog => dialog.accept()); await page.getByTestId('delete-record').click();
@@ -634,7 +628,7 @@ async function run() {
   const afterOlderDeletion = await (await fetch(api + '/items?page=2&page_size=50', { headers })).json();
   assert.equal(afterOlderDeletion.total, 52);
   assert.equal(afterOlderDeletion.items.some(item => item.id === olderRecord.id), false);
-  pass('second-page selection survives a real background polling interval and can be deleted from settings');
+  pass('second-page selection survives a real background polling interval and can be deleted from Data Vault');
 
   page.once('dialog', dialog => dialog.dismiss()); await page.getByTestId('delete-all').click();
   assert.equal((await (await fetch(api + '/items', { headers })).json()).total, 52);
@@ -642,17 +636,20 @@ async function run() {
   await until(async () => await savedTotal.textContent() === '0', 'clear all');
   pass('cancelled deletion preserves records; confirmed deletion empties the database');
 
-  // Hold an earlier response across logout: it must not restore private data in the page.
+  // Logout & 401 session invalidation
   await page.route(api + '/items?**', async route => { await delay(500); await route.fulfill({ json: { page: 1, page_size: 50, total: 999, items: [] } }).catch(() => {}); });
   await page.getByTestId('refresh-records').click();
+  await showSettings('connection');
   await page.getByTestId('disconnect').click(); await delay(700);
   assert.equal(await savedTotal.textContent(), '—');
   assert.equal(await page.getByTestId('backup').count(), 0);
-  await page.reload(); await showSettings(); assert.equal(await page.getByTestId('admin-key').inputValue(), '');
+  await page.reload(); await showSettings('connection'); assert.equal(await page.getByTestId('admin-key').inputValue(), '');
   pass('disconnect clears view and key; a stale response and reload cannot restore the session');
+
   await page.unroute(api + '/items?**');
   await page.getByTestId('admin-key').fill(admin); await page.getByTestId('connect').click();
   await until(async () => await savedTotal.textContent() === '0', 'reconnection');
+  await showSettings('vault');
   await page.route(api + '/items?**', route => route.fulfill({ status: 401, json: { detail: 'Local access key required' } }));
   await page.getByTestId('refresh-records').click();
   await page.getByTestId('admin-key').waitFor();
@@ -660,37 +657,163 @@ async function run() {
   pass('server authentication rejection removes the local management session and visible data');
   await page.screenshot({ path: path.join(artifacts, 'final.png'), fullPage: true });
 
-  // Exercise Vue's actual unmount hook without navigating or closing the tab,
-  // which would cancel fetches independently and hide missing app cleanup.
   await page.unroute(api + '/items?**');
   await page.getByTestId('admin-key').fill(admin); await page.getByTestId('connect').click();
-  await until(async () => await savedTotal.textContent() === '0' && !(await page.getByTestId('refresh-records').isDisabled()), 'reconnection before unmount');
+  await until(async () => await savedTotal.textContent() === '0', 'reconnection before console & Spotlight E2E');
 
-  // Verify newly wired console capabilities against the real protected API:
-  // health indicator, incremental CSV import, server-side search/filter,
-  // library summary, run history, and dataset export.
+  // Verify Spotlight (Ctrl+K), hybrid search, similar discovery, Engine telemetry, PKCE approval, and Data Vault I/O
   await until(async () => (await page.getByTestId('service-health').textContent()).includes('服务在线'), 'service health online');
+  await showSettings('vault');
   const csvPath = path.join(temp, 'console-import.csv');
+  const importTs = Date.now() - 2000;
   fs.writeFileSync(csvPath, [
     'url,title,text,ts,source,channel',
-    `https://example.invalid/import-alpha,Quantum Rust Architecture,Deep systems notes,${Date.now() - 2000},import,edu`,
-    `https://example.invalid/import-beta,Cyber Synth Music,Ambient wave mix,${Date.now() - 1000},import,ent`,
+    `https://example.invalid/import-alpha,Quantum Rust Architecture,Deep systems notes and async runtime,${importTs},import,edu`,
+    `https://example.invalid/import-beta,Quantum Rust Benchmarks,Deep systems notes and scheduler latency,${importTs + 1000},import,edu`,
   ].join('\n'), 'utf8');
   await page.getByTestId('import-file').setInputFiles(csvPath);
   await page.getByTestId('import-submit').click();
   await until(async () => await savedTotal.textContent() === '2'
     && (await page.getByTestId('data-result').textContent()).includes('新增 2 条'), 'incremental CSV import');
-  await page.getByTestId('records-query').fill('Quantum Rust');
+  await hideSettings();
+
+  // Open Spotlight via Ctrl+K keyboard shortcut
+  await page.keyboard.press('Control+k');
+  await spotlightModal.waitFor({ state: 'visible' });
+  await page.getByTestId('records-query').fill('Quantum Rust Architecture');
   await page.getByTestId('records-source').selectOption('import');
   await page.getByTestId('apply-filter').click();
-  await until(async () => await savedTotal.textContent() === '1', 'server-side record filter');
+  await until(async () => await savedTotal.textContent() === '1', 'Spotlight snapshot filter');
   await page.getByTestId('clear-filter').click();
-  await until(async () => await savedTotal.textContent() === '2', 'filter reset');
+  await until(async () => await savedTotal.textContent() === '2', 'Spotlight filter reset');
+
+  await page.getByTestId('search-mode').selectOption('hybrid');
+  await page.getByTestId('records-query').fill('Quantum Rust');
+  await page.getByTestId('apply-filter').click();
+  await until(async () => (await page.getByTestId('ranked-search-results').textContent()).includes('Quantum Rust'), 'Spotlight hybrid RRF search');
+  await page.getByTestId('clear-filter').click();
+
+  await page.getByTestId('records-query').fill('Quantum');
+  await until(async () => await page.getByTestId('ranked-search-results').isVisible()
+    && (await page.getByTestId('ranked-search-results').textContent()).includes('Quantum Rust'), 'Debounced live typeahead search');
+  await page.getByTestId('records-query').press('ArrowDown');
+  await until(async () => await spotlightModal.locator('[data-key-selected="true"]').count() === 1, 'Keyboard ArrowDown selects result row');
+  await page.getByTestId('clear-filter').click();
+
+  const alphaId = String((await (await fetch(api + '/items', { headers })).json()).items[0].id);
+  await page.getByTestId('spotlight-record-select').selectOption(alphaId);
+  await page.getByTestId('find-similar').click();
+  await until(async () => (await page.getByTestId('similar-records').textContent()).includes('Quantum Rust'), 'Spotlight similar records discovery');
+  await page.screenshot({ path: path.join(artifacts, 'spotlight-palette.png'), fullPage: true });
+  await page.keyboard.press('Escape');
+  await spotlightModal.waitFor({ state: 'hidden' });
+  pass('Ctrl+K Spotlight command palette executes snapshot filter, RRF hybrid search and 256-d similar discovery');
+
   assert.equal((await fetch(api + '/analyze/run', { method: 'POST', headers })).status, 200);
+  assert.equal((await fetch(api + '/collect/visit', {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: 'https://example.invalid/import-alpha', visited_at: importTs, active_dwell_ms: 150000, max_scroll_pct: 88 }),
+  })).status, 200);
+
+  // Verify Cognitive Metabolism Rings and Diet Mode Dock -> /diet/pulse
+  await page.getByTestId('diet-mode-deep_work').click();
+  await until(async () => (await page.getByTestId('ring-deep').textContent()).includes('100%'), 'Cognitive Metabolism Deep Signal ring illuminated');
+  const pulseCheck = await (await fetch(api + '/diet/pulse', { headers: { Authorization: 'Bearer ' + collector } })).json();
+  assert.equal(pulseCheck.mode, 'deep_work');
+  assert.equal(await page.getByTestId('mindful-breathe-btn').count(), 0);
+  pass('Cognitive Metabolism 3-ring studio and Diet Mode prescription sync (/diet/pulse) succeed');
+
+  await showSettings('engine');
   await page.getByTestId('run-summary').click();
   await until(async () => (await page.getByTestId('library-summary').textContent()).includes('2'), 'library summary loaded');
+  await page.getByTestId('run-attention').click();
+  await until(async () => (await page.getByTestId('attention-summary').textContent()).includes('2m 30s'), 'attention summary loaded');
+  await page.getByTestId('check-inference').click();
+  await until(async () => (await page.getByTestId('inference-status').textContent()).includes('hybrid-concept-v2'), 'inference status loaded');
+  await page.getByTestId('reindex-embeddings').click();
+  await until(async () => (await page.getByTestId('data-result').textContent()).includes('256d'), 'embeddings reindex completed');
   await page.getByTestId('load-history').click();
   await until(async () => (await page.getByTestId('analysis-history').textContent()).includes('#'), 'analysis history loaded');
+
+  // Verify Optional Sidecar AI Nutritionist (Local Ollama) in real browser + RecordsDrawer Nutrition Facts Card
+  const ollamaStub = http.createServer((req, res) => {
+    if (req.url === '/api/tags') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ models: [{ name: 'qwen2.5:3b' }] }));
+      return;
+    }
+    if (req.url === '/api/chat') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              diet_quality: 'whole_food',
+              sodium_level: 10,
+              category: 'Learning',
+              refined_tags: ['Rust异步', '并发架构'],
+              one_line_essence: '系统梳理了零拷贝与并发调度的关键权衡，论证密度高。',
+              digestion_tip: '适合留出整块时间细读消化。',
+            }),
+          },
+        }));
+      });
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  const ollamaPort = await listen(ollamaStub);
+  try {
+    await page.locator('[data-testid="llm-provider-switch"] button').nth(1).click();
+    await page.getByTestId('llm-base-url').fill(`http://127.0.0.1:${ollamaPort}`);
+    await page.getByTestId('llm-model').fill('qwen2.5:3b');
+    await page.getByTestId('save-llm-config').click();
+    await until(async () => (await page.getByTestId('llm-status-msg').textContent()).includes('已保存'), 'AI nutritionist local Ollama config saved');
+    await page.getByTestId('batch-nutrition').click();
+    await until(async () => (await page.getByTestId('llm-status-msg').textContent()).includes('新生成'), 'AI nutritionist batch enrichment completed');
+    await page.screenshot({ path: path.join(artifacts, 'nutrition-prefs.png') });
+    await hideSettings();
+    await page.getByTestId('records-toggle').click();
+    await drawer.waitFor({ state: 'visible' });
+    await drawer.getByTestId('nutrition-trigger').first().click();
+    await until(async () => (await drawer.getByTestId('nutrition-facts-card').textContent()).includes('系统梳理了零拷贝'), 'Nutrition Facts Card rendered in drawer');
+    await page.screenshot({ path: path.join(artifacts, 'nutrition-drawer.png') });
+    await page.getByTestId('drawer-close').click();
+    await drawer.waitFor({ state: 'hidden' });
+    pass('Optional local Ollama AI Nutritionist enriches records and unfolds Nutrition Facts Card in drawer');
+  } finally {
+    await close(ollamaStub);
+  }
+
+  const extOrigin = 'chrome-extension://' + 'a'.repeat(32);
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = require('node:crypto').createHash('sha256').update(verifier).digest('hex');
+  const pairReqRes = await fetch(api + '/pair/request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: extOrigin },
+    body: JSON.stringify({ client_name: 'E2E Chrome Extension', code_challenge: challenge }),
+  });
+  assert.equal(pairReqRes.status, 200);
+  const pairTicket = await pairReqRes.json();
+  await showSettings('connection');
+  await page.getByTestId('check-pairings').click();
+  await until(async () => (await page.getByTestId('pending-pairings').textContent()).includes(pairTicket.verification_code), 'pending pairing shown in connection tab');
+  await page.getByTestId('approve-pairing-' + pairTicket.request_id).click();
+  await until(async () => !(await page.getByTestId('pending-pairings').textContent()).includes(pairTicket.verification_code), 'pairing approved and removed from pending list');
+  const claimRes = await fetch(api + '/pair/claim', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: extOrigin },
+    body: JSON.stringify({ request_id: pairTicket.request_id, code_verifier: verifier }),
+  });
+  assert.equal(claimRes.status, 200);
+  const claimed = await claimRes.json();
+  assert.equal(claimed.status, 'approved');
+  assert.equal(claimed.collector_token, collector);
+
+  await showSettings('vault');
   await page.getByTestId('export-view').selectOption('analysis');
   await page.getByTestId('export-format').selectOption('csv');
   const exportDownloadPromise = page.waitForEvent('download');
@@ -702,7 +825,9 @@ async function run() {
   page.once('dialog', dialog => dialog.accept());
   await page.getByTestId('delete-all').click();
   await until(async () => await savedTotal.textContent() === '0' && !(await page.getByTestId('refresh-records').isDisabled()), 'cleanup after console E2E');
-  pass('incremental import, server-side search filter, library summary, history and dataset export succeed end-to-end');
+  pass('Engine telemetry, PKCE pairing approval, incremental import and dataset export succeed across segmented tabs');
+
+  // Component unmount aborts pending request
   let releaseUnmountResponse, unmountResponseFinished = false;
   await page.route(recordsFirstPage, async route => {
     const response = await route.fetch();
@@ -722,6 +847,7 @@ async function run() {
   assert.equal(await page.locator('#app').textContent(), '');
   assert.equal(await page.getByTestId('saved-total').count(), 0);
   pass('actual component unmount aborts a pending real records request and late delivery cannot restore private UI');
+
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(artifacts, 'verification.json'), JSON.stringify({ browser: browser.version(), checks, temporaryData: true }, null, 2));
   console.log(JSON.stringify({ passed: checks.length, artifacts }, null, 2));

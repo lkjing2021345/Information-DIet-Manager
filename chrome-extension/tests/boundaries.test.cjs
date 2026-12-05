@@ -115,3 +115,161 @@ test('continuous DOM mutations cannot indefinitely postpone initial capture', as
   for (let i = 0; i < 11; i++) { c.mutation(); await c.advance(500); }
   assert.ok(calls >= 1);
 });
+test('Readability extraction clones DOM only once, infers domain channels, and suppresses post-ack mutations', async () => {
+  let now = 100000, nextId = 0, clones = 0, mutation;
+  const timers = new Map(), requests = [];
+  const location = { href: 'https://github.com/org/repo#readme' };
+  const cloned = {
+    querySelectorAll: () => [],
+    querySelector: () => ({ textContent: 'Fallback content before Readability mutates DOM. '.repeat(4) }),
+  };
+  const document = {
+    visibilityState: 'visible', title: 'Repo Guide', documentElement: { lang: 'en' },
+    querySelector: () => null, cloneNode: () => { clones++; return cloned; }, addEventListener() {},
+  };
+  class FakeReadability {
+    constructor(doc) {
+      // Simulate Readability mutating the passed clone before returning empty article text.
+      doc.querySelector = () => null;
+    }
+    parse() { return { title: '', textContent: '' }; }
+  }
+  const chrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: (msg, cb) => {
+        requests.push(msg);
+        cb(msg.type === 'CAN_COLLECT'
+          ? { ok: true, enabled: true, allowed: true, minTextLength: 40 }
+          : { ok: true, reason: 'queued' });
+      },
+    },
+  };
+  class Clock extends Date { static now() { return now; } }
+  vm.runInNewContext(source('content.js'), {
+    chrome, location, document, navigator: { language: 'en' }, Date: Clock, URL,
+    Readability: FakeReadability,
+    window: { addEventListener() {} },
+    MutationObserver: class { constructor(cb) { mutation = cb; } observe() {} },
+    setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id), setInterval() {},
+  });
+  now += 301;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  assert.equal(clones, 1);
+  const ingest = requests.find(r => r.type === 'INGEST_ITEM');
+  assert.equal(ingest.payload.channel, 'edu');
+  assert.ok(ingest.payload.text.includes('Fallback content'));
+  const requestsAfterAck = requests.length;
+  mutation();
+  now += 5001;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  assert.equal(requests.length, requestsAfterAck);
+  assert.equal(clones, 1);
+});
+test('content script reports active dwell and scroll depth on visibility hide after acknowledgement', async () => {
+  let now = 200000, nextId = 0;
+  const timers = new Map(), requests = [], docListeners = {}, winListeners = {};
+  const location = { href: 'https://arxiv.org/abs/2604.0001' };
+  const cloned = { querySelectorAll: () => [], querySelector: () => ({ textContent: 'Deep reading technical article text. '.repeat(5) }) };
+  const document = {
+    visibilityState: 'visible', title: 'ArXiv Paper',
+    documentElement: { lang: 'en', scrollHeight: 2000 },
+    querySelector: () => null, cloneNode: () => cloned,
+    addEventListener: (name, fn) => { docListeners[name] = fn; },
+  };
+  const win = {
+    innerHeight: 800, scrollY: 700,
+    addEventListener: (name, fn) => { winListeners[name] = fn; },
+  };
+  const chrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: (msg, cb) => {
+        requests.push(msg);
+        cb(msg.type === 'CAN_COLLECT'
+          ? { ok: true, enabled: true, allowed: true, minTextLength: 40 }
+          : { ok: true, reason: 'queued' });
+      },
+    },
+  };
+  class Clock extends Date { static now() { return now; } }
+  let intervalFn = null;
+  vm.runInNewContext(source('content.js'), {
+    chrome, location, document, navigator: { language: 'en' }, Date: Clock, URL,
+    window: win,
+    MutationObserver: class { observe() {} },
+    setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id),
+    setInterval: fn => { intervalFn = fn; },
+  });
+  now += 301;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  // User scrolls and reads actively in visible window for 31s -> live heartbeat fires
+  win.scrollY = 1000;
+  winListeners.scroll();
+  now += 31000;
+  intervalFn();
+  await tick();
+  const heartbeatVisits = requests.filter(r => r.type === 'RECORD_VISIT');
+  assert.equal(heartbeatVisits.length, 1);
+  assert.equal(heartbeatVisits[0].payload.activeDwellMs, 31000);
+  assert.equal(heartbeatVisits[0].payload.maxScrollPct, 90);
+  // Hiding + pagehide with zero further elapsed dwell does not send duplicate telemetry
+  document.visibilityState = 'hidden';
+  docListeners.visibilitychange();
+  winListeners.pagehide();
+  await tick();
+  assert.equal(requests.filter(r => r.type === 'RECORD_VISIT').length, 1);
+});
+
+test('content script distills clean page nutrition tags and author while rejecting SEO boilerplate', async () => {
+  let now = 300000, nextId = 0;
+  const timers = new Map(), requests = [];
+  const location = { href: 'https://douban.com/review/100200/' };
+  const metaNodes = [
+    { tagName: 'META', getAttribute: k => (k === 'property' ? 'article:tag' : k === 'content' ? 'IMAX声效' : null) },
+    { tagName: 'META', getAttribute: k => (k === 'name' ? 'keywords' : k === 'content' ? '豆瓣,首页,官方,丹尼斯·维伦纽瓦,https://bad.com' : null) },
+    { tagName: 'META', getAttribute: k => (k === 'name' ? 'author' : k === 'content' ? '林深' : null) },
+  ];
+  const cloned = {
+    querySelectorAll: selector => selector.includes('article:tag') ? metaNodes : [],
+    querySelector: () => ({ textContent: '这是一篇关于科幻电影声场与摄影构图的深度影评长文。'.repeat(6) }),
+  };
+  const document = {
+    visibilityState: 'visible',
+    title: '《沙丘2》视听语言与沙漠美学影评【原创】',
+    documentElement: { lang: 'zh-CN' },
+    querySelector: () => null,
+    cloneNode: () => cloned,
+    addEventListener() {},
+  };
+  const chrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: (msg, cb) => {
+        requests.push(msg);
+        cb(msg.type === 'CAN_COLLECT'
+          ? { ok: true, enabled: true, allowed: true, minTextLength: 40 }
+          : { ok: true, reason: 'queued' });
+      },
+    },
+  };
+  class Clock extends Date { static now() { return now; } }
+  vm.runInNewContext(source('content.js'), {
+    chrome, location, document, navigator: { language: 'zh-CN' }, Date: Clock, URL,
+    window: { addEventListener() {} },
+    MutationObserver: class { observe() {} },
+    setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id), setInterval() {},
+  });
+  now += 301;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  const ingest = requests.find(r => r.type === 'INGEST_ITEM');
+  assert.equal(ingest.payload.author, '林深');
+  assert.deepEqual([...ingest.payload.tags], ['IMAX声效', '沙丘2', '丹尼斯·维伦纽瓦', '影评']);
+});
