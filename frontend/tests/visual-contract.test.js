@@ -40,7 +40,6 @@ test('all modular Spatial Liquid Glass SFCs and optical stylesheets compile clea
     '../src/components/AmbientParticleField.vue',
     '../src/components/CognitiveMetabolismStudio.vue',
     '../src/components/DietNarrativeReceipt.vue',
-    '../src/components/MindfulBreathingOverlay.vue',
     '../src/components/SpotlightModal.vue',
     '../src/components/PreferencesModal.vue',
     '../src/components/RecordsDrawer.vue',

@@ -162,15 +162,6 @@
 
       <div class="mode-bar-right">
         <span class="mode-summary-copy">{{ currentModeDesc }}</span>
-        <button
-          type="button"
-          class="glass-pill-btn sanctuary-btn"
-          @click="$emit('open-breathe')"
-          data-testid="mindful-breathe-btn"
-        >
-          <span class="jade-pulse"></span>
-          <span>{{ lang === 'zh' ? '60s 呼吸降噪' : '60s Breath reset' }}</span>
-        </button>
       </div>
     </div>
 
@@ -224,7 +215,7 @@ const props = defineProps({
   t: { type: Object, required: true },
 })
 
-defineEmits(['select-diet-mode', 'open-breathe', 'inspect-item'])
+defineEmits(['select-diet-mode', 'inspect-item'])
 
 const hoveredHour = ref(null)
 
@@ -607,16 +598,6 @@ const serendipity = computed(() => props.metabolism?.serendipity || [])
 .mode-summary-copy {
   font-size: 0.79rem;
   color: var(--text-tertiary);
-}
-.sanctuary-btn {
-  border-color: rgba(16, 185, 129, 0.36);
-}
-.jade-pulse {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
 }
 
 /* Serendipity Strip (only shown when gems exist) */

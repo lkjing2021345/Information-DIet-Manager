@@ -179,7 +179,6 @@
           :lang="lang"
           :t="t"
           @select-diet-mode="selectDietMode"
-          @open-breathe="showBreathe = true"
           @inspect-item="openRecords"
         />
       </section>
@@ -442,14 +441,6 @@
       @load-more="fetchRecords(true)"
       @find-resonance="loadDrawerItemResonance"
     />
-
-    <!-- 60s Mindful Breathing Sanctuary Overlay -->
-    <MindfulBreathingOverlay
-      :open="showBreathe"
-      :lang="lang"
-      :accent-color="activeDietPreset.hue"
-      @close="showBreathe = false"
-    />
   </div>
 </template>
 
@@ -459,7 +450,6 @@ import './styles/liquid-glass.css'
 import AmbientParticleField from './components/AmbientParticleField.vue'
 import CognitiveMetabolismStudio from './components/CognitiveMetabolismStudio.vue'
 import DietNarrativeReceipt from './components/DietNarrativeReceipt.vue'
-import MindfulBreathingOverlay from './components/MindfulBreathingOverlay.vue'
 import SpotlightModal from './components/SpotlightModal.vue'
 import PreferencesModal from './components/PreferencesModal.vue'
 import RecordsDrawer from './components/RecordsDrawer.vue'
@@ -523,7 +513,6 @@ const showSettings = ref(false)
 const activePrefTab = ref('connection')
 const showSpotlight = ref(false)
 const showProvenance = ref(false)
-const showBreathe = ref(false)
 const highlightedRecordId = ref(null)
 const requestedDrawerLens = ref('all')
 const metabolismData = ref(null)
@@ -866,7 +855,7 @@ async function selectDietMode(modeId) {
 function disconnect() {
   api?.disconnect(); connected.value = false; keyDraft.value = ''; resetData()
   restoreFile.value = null; importFile.value = null; maintenanceMessage.value = ''
-  drawerOpen.value = false; showSpotlight.value = false; showBreathe.value = false
+  drawerOpen.value = false; showSpotlight.value = false
   activePrefTab.value = 'connection'; showSettings.value = true
 }
 
@@ -1335,15 +1324,11 @@ function onWindowKeydown(event) {
     event.preventDefault()
     if (drawerOpen.value) drawerOpen.value = false
     showSettings.value = false
-    showBreathe.value = false
     showSpotlight.value = !showSpotlight.value
     return
   }
   if (event.key === 'Escape') {
-    if (showBreathe.value) {
-      event.preventDefault()
-      showBreathe.value = false
-    } else if (showSpotlight.value) {
+    if (showSpotlight.value) {
       event.preventDefault()
       showSpotlight.value = false
     } else if (showSettings.value) {
@@ -1412,7 +1397,7 @@ onMounted(() => {
     probeHealth()
   }
   timer = setInterval(() => {
-    if (!drawerOpen.value && !showSettings.value && !showSpotlight.value && !showBreathe.value) fetchRecords(false, true)
+    if (!drawerOpen.value && !showSettings.value && !showSpotlight.value) fetchRecords(false, true)
   }, 30000)
 })
 
