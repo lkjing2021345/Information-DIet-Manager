@@ -198,8 +198,6 @@ function onKeydown(event) {
   position: fixed;
   inset: 0;
   background: var(--backdrop-scrim);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   z-index: 1000;
 }
 

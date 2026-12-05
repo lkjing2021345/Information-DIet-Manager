@@ -693,6 +693,13 @@ async function run() {
   await until(async () => (await page.getByTestId('ranked-search-results').textContent()).includes('Quantum Rust'), 'Spotlight hybrid RRF search');
   await page.getByTestId('clear-filter').click();
 
+  await page.getByTestId('records-query').fill('Quantum');
+  await until(async () => await page.getByTestId('ranked-search-results').isVisible()
+    && (await page.getByTestId('ranked-search-results').textContent()).includes('Quantum Rust'), 'Debounced live typeahead search');
+  await page.getByTestId('records-query').press('ArrowDown');
+  await until(async () => await spotlightModal.locator('[data-key-selected="true"]').count() === 1, 'Keyboard ArrowDown selects result row');
+  await page.getByTestId('clear-filter').click();
+
   const alphaId = String((await (await fetch(api + '/items', { headers })).json()).items[0].id);
   await page.getByTestId('spotlight-record-select').selectOption(alphaId);
   await page.getByTestId('find-similar').click();

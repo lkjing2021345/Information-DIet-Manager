@@ -13,9 +13,9 @@
       :agitation="cognitiveAgitation"
     />
 
-    <div class="spatial-stage" :class="{ 'is-curtain-blurred': showSpotlight }">
+    <div class="spatial-stage" :class="{ 'is-curtain-blurred': showSpotlight || showSettings || drawerOpen }">
       <!-- Architectural Navigation Bar (open hairline, zero extra card chrome) -->
-      <header class="spatial-topbar tech-header" :inert="drawerOpen || showSpotlight">
+      <header class="spatial-topbar tech-header" :inert="drawerOpen || showSpotlight || showSettings">
         <div class="brand-cluster">
           <div class="prism-emblem" :style="{ '--emblem-accent': settings.themeColor }">
             <span class="prism-core"></span>
@@ -488,7 +488,7 @@ const analysis = ref(emptyAnalysis()), category = ref('global'), drawerOpen = re
 const recordsDialog = ref(null), recordsButton = ref(null), settingsButton = ref(null)
 const deleteRecordId = ref('')
 const pieRef = ref(null), graphRef = ref(null), repeatRef = ref(null), sentimentRef = ref(null)
-let recordController, analysisController, metabolismController, timer, charts
+let recordController, analysisController, metabolismController, liveSearchController, liveSearchTimer, timer, charts
 let recordBackground = false
 let disposed = false
 
@@ -552,8 +552,9 @@ const formatZoneTime = (value, tzLabel = 'UTC') => {
 }
 
 function resetData({ preserveFilters = false } = {}) {
-  dataGeneration++; recordController?.abort(); analysisController?.abort(); metabolismController?.abort()
-  recordController = undefined; recordBackground = false
+  dataGeneration++; clearTimeout(liveSearchTimer); liveSearchController?.abort()
+  recordController?.abort(); analysisController?.abort(); metabolismController?.abort()
+  recordController = undefined; liveSearchController = undefined; recordBackground = false
   Object.assign(records, emptyRecords())
   recordsLoading.value = false; recordsError.value = false; recordsUpdatedAt.value = null; recordsRefreshed.value = false
   analysis.value = emptyAnalysis(); category.value = 'global'; deleteRecordId.value = ''
@@ -851,8 +852,56 @@ async function loadSimilarRecords(id) {
   }
 }
 
+async function runLiveSearchPreview() {
+  if (disposed || !showSpotlight.value || !connected.value || maintenance.value || !api) return
+  const query = filterDraft.q.trim()
+  if (query.length < 2) return
+  liveSearchController?.abort()
+  const controller = new AbortController()
+  liveSearchController = controller
+  const epoch = dataGeneration
+  try {
+    const params = {
+      q: query,
+      mode: filterDraft.mode === 'snapshot' ? 'hybrid' : filterDraft.mode,
+      limit: 20,
+    }
+    if (filterDraft.source) params.source = filterDraft.source
+    const { data } = await api.get('/items/search', { params, signal: controller.signal })
+    if (!disposed && epoch === dataGeneration && liveSearchController === controller && !controller.signal.aborted) {
+      rankedData.value = rankedSearchResults(data)
+    }
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') {
+      disconnect()
+      connectionMessage.value = t.value.keyError
+    }
+  } finally {
+    if (liveSearchController === controller) liveSearchController = undefined
+  }
+}
+
+watch(
+  [() => filterDraft.q, () => filterDraft.mode, () => filterDraft.source],
+  ([rawQuery]) => {
+    clearTimeout(liveSearchTimer)
+    liveSearchController?.abort()
+    liveSearchController = undefined
+    if (!showSpotlight.value || !connected.value || maintenance.value) return
+    const query = (rawQuery || '').trim()
+    if (!query) {
+      if (!hasActiveFilters.value) rankedData.value = null
+      return
+    }
+    if (query.length >= 2) {
+      liveSearchTimer = setTimeout(runLiveSearchPreview, 200)
+    }
+  }
+)
+
 async function applyRecordFilters() {
   if (!connected.value || maintenance.value) return
+  clearTimeout(liveSearchTimer); liveSearchController?.abort(); liveSearchController = undefined
   const query = filterDraft.q.trim()
   deleteRecordId.value = ''; similarData.value = null
   if (filterDraft.mode !== 'snapshot' && query) {
@@ -879,6 +928,7 @@ async function applyRecordFilters() {
 
 async function clearRecordFilters() {
   if (!connected.value || maintenance.value) return
+  clearTimeout(liveSearchTimer); liveSearchController?.abort(); liveSearchController = undefined
   filterDraft.q = ''; filterDraft.source = ''; filterDraft.mode = 'snapshot'
   activeFilters.q = ''; activeFilters.source = ''
   rankedData.value = null; similarData.value = null; deleteRecordId.value = ''
@@ -1076,6 +1126,8 @@ onUnmounted(() => {
   disposed = true
   api?.disconnect()
   clearInterval(timer)
+  clearTimeout(liveSearchTimer)
+  liveSearchController?.abort()
   recordController?.abort()
   analysisController?.abort()
   metabolismController?.abort()

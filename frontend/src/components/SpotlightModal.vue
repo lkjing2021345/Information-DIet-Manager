@@ -16,6 +16,8 @@
         :aria-label="t.spotlightTitle"
         tabindex="-1"
         @keydown.esc.stop.prevent="$emit('close')"
+        @keydown.down.prevent="moveSelection(1)"
+        @keydown.up.prevent="moveSelection(-1)"
         data-testid="spotlight-modal"
       >
         <!-- Whisper-Clean Dismiss Row (Chanel restraint: zero redundant header text) -->
@@ -63,8 +65,8 @@
               @input="$emit('update-query', $event.target.value)"
               :placeholder="t.searchPlaceholder"
               maxlength="200"
-              :disabled="!connected || maintenance || recordsLoading || rankedLoading"
-              @keydown.enter.prevent="$emit('apply-filter')"
+              :disabled="!connected || maintenance"
+              @keydown.enter.prevent="onEnterKey"
               data-testid="records-query"
             />
 
@@ -179,6 +181,9 @@
                     target="_blank"
                     rel="noopener noreferrer"
                     class="arrow-row-link"
+                    :class="{ 'is-key-selected': activeRowIndex === idx }"
+                    :data-key-selected="activeRowIndex === idx ? 'true' : null"
+                    @mouseenter="activeRowIndex = idx"
                   >
                     <span class="arrow-glyph" aria-hidden="true">→</span>
                     <span class="arrow-row-title">{{ hit.title || t.untitled }}</span>
@@ -186,7 +191,12 @@
                       {{ hostnameOf(hit.url) }} · {{ hit.search_meta?.score?.toFixed?.(3) ?? rankedData.mode }}
                     </span>
                   </a>
-                  <div v-else class="arrow-row-link is-static">
+                  <div
+                    v-else
+                    class="arrow-row-link is-static"
+                    :class="{ 'is-key-selected': activeRowIndex === idx }"
+                    :data-key-selected="activeRowIndex === idx ? 'true' : null"
+                  >
                     <span class="arrow-glyph" aria-hidden="true">→</span>
                     <span class="arrow-row-title">{{ hit.title || t.untitled }}</span>
                     <span class="arrow-row-meta">{{ hit.search_meta?.score?.toFixed?.(3) ?? rankedData.mode }}</span>
@@ -213,6 +223,9 @@
                       target="_blank"
                       rel="noopener noreferrer"
                       class="arrow-row-link"
+                      :class="{ 'is-key-selected': !rankedData && activeRowIndex === idx }"
+                      :data-key-selected="!rankedData && activeRowIndex === idx ? 'true' : null"
+                      @mouseenter="!rankedData && (activeRowIndex = idx)"
                     >
                       <span class="arrow-glyph" aria-hidden="true">→</span>
                       <span class="arrow-row-title">{{ item.title || t.untitled }}</span>
@@ -222,6 +235,8 @@
                       v-else
                       type="button"
                       class="arrow-row-btn"
+                      :class="{ 'is-key-selected': !rankedData && activeRowIndex === idx }"
+                      :data-key-selected="!rankedData && activeRowIndex === idx ? 'true' : null"
                       @click="$emit('update-query', item.title || ''); $emit('apply-filter')"
                     >
                       <span class="arrow-glyph" aria-hidden="true">→</span>
@@ -319,7 +334,7 @@ const props = defineProps({
   t: { type: Object, required: true },
 })
 
-defineEmits([
+const emit = defineEmits([
   'close',
   'update-query',
   'update-mode',
@@ -332,8 +347,50 @@ defineEmits([
 
 const queryInputRef = ref(null)
 const dialogRef = ref(null)
+const activeRowIndex = ref(-1)
 
 const recentPreviewItems = computed(() => (props.items || []).slice(0, 5))
+const navigableItems = computed(() => {
+  if (props.rankedData) return props.rankedData.items || []
+  if (props.connected) return recentPreviewItems.value
+  return []
+})
+
+function moveSelection(delta) {
+  const list = navigableItems.value
+  if (!list.length) return
+  const next = activeRowIndex.value + delta
+  if (next < -1) {
+    activeRowIndex.value = -1
+    queryInputRef.value?.focus()
+  } else if (next >= list.length) {
+    activeRowIndex.value = 0
+  } else {
+    activeRowIndex.value = next
+    if (next === -1) queryInputRef.value?.focus()
+  }
+}
+
+function onEnterKey() {
+  const list = navigableItems.value
+  if (activeRowIndex.value >= 0 && list[activeRowIndex.value]) {
+    const target = list[activeRowIndex.value]
+    const href = safeUrl(target.url)
+    if (href) {
+      window.open(href, '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (target.title) {
+      emit('update-query', target.title)
+    }
+  }
+  emit('apply-filter')
+}
+
+watch(
+  [() => props.open, () => props.filterDraft.q, () => props.rankedData],
+  () => { activeRowIndex.value = -1 }
+)
 
 const sourceOptions = computed(() => [
   { val: '', label: props.t.allSources },
@@ -727,18 +784,24 @@ watch(
 }
 
 .arrow-row-btn:hover:not(:disabled),
-.arrow-row-link:hover:not(.is-static) {
+.arrow-row-link:hover:not(.is-static),
+.arrow-row-btn.is-key-selected,
+.arrow-row-link.is-key-selected {
   background: var(--curtain-hover-bg);
 }
 
 .arrow-row-btn:hover:not(:disabled) .arrow-glyph,
-.arrow-row-link:hover:not(.is-static) .arrow-glyph {
+.arrow-row-link:hover:not(.is-static) .arrow-glyph,
+.arrow-row-btn.is-key-selected .arrow-glyph,
+.arrow-row-link.is-key-selected .arrow-glyph {
   transform: translateX(3px);
   color: var(--primary-color);
 }
 
 .arrow-row-btn:hover:not(:disabled) .arrow-row-title,
-.arrow-row-link:hover:not(.is-static) .arrow-row-title {
+.arrow-row-link:hover:not(.is-static) .arrow-row-title,
+.arrow-row-btn.is-key-selected .arrow-row-title,
+.arrow-row-link.is-key-selected .arrow-row-title {
   color: var(--primary-color);
 }
 

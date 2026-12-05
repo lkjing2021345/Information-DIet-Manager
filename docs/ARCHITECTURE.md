@@ -28,7 +28,7 @@ Information Diet Manager 采用严格的**本机闭环（Loopback-Only）多层�
                                        ▼
 ┌────────────────────────────────────────────────────────┐
 │ Spatial Liquid Glass 工作台 & Win32 64 位托盘宿主       │
-│ - frontend/src/ (Bento 栅格 · 呼吸微粒场 · Ctrl+K 中心) │
+│ - frontend/src/ (观测主舞台 · 顶部搜索幕布 · 浅景深浮层)│
 │ - scripts/run_desktop.py (Per-Monitor V2 DPI 原生托盘)  │
 └────────────────────────────────────────────────────────┘
 ```

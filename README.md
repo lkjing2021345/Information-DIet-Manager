@@ -1,8 +1,16 @@
 # Information Diet Manager
 
-本地页面记录与实验性文本统计工具。当前面向 **Windows + Chrome、每位用户在自己的电脑运行**，仍处于开发阶段。
+本地优先（Local-First）的认知代谢与信息饮食管理工作台。当前面向 **Windows + Chrome、每位用户在自己的电脑运行**，零云端上传。
 
-目前可以接收扩展或导入数据、保存到 SQLite、分页查看已保存记录，并按需尝试文本分类、情感标签和相邻文本相似度分析。实验结果没有经过足以支持“健康等级”“心理状态”或“信息茧房诊断”的验证。
+系统支持浏览器扩展无感采集与导入归档、前台可见阅读停留遥测（`page_visits`）、SQLite FTS5 + 256 维双语混合检索、事务备份/恢复，以及按需生成主题分布、情绪倾向、相邻同质度与认知代谢统计。所有实验性统计结果均明确披露有效样本口径，不构成临床“健康等级”“心理状态”或“信息茧房诊断”。
+
+## 界面实机概览（合成测试数据渲染）
+
+| 深空黑曜观测主舞台与矿物光谱图表 | Apple 式顶部通栏搜索幕布与 `9px` 浅景深柔焦 |
+| :---: | :---: |
+| ![Observatory Dark Stage](docs/assets/showcase-observatory-dark.png) | ![Apple Search Curtain Light](docs/assets/showcase-curtain-light.png) |
+| **60 秒八瓣极光曼陀罗呼吸校准空间** | **线性矢量图标、圆锥光谱色轮与光学背景虚化** |
+| ![Mindful Sanctuary Mandala](docs/assets/showcase-mindful-sanctuary.png) | ![Preferences Optical Sheet](docs/assets/showcase-preferences-glass.png) |
 
 ## 项目介绍与迭代路线
 
@@ -16,7 +24,7 @@
 
 ## 当前界面与数据口径
 
-- **Spatial Liquid Glass 空间玻璃工作台**：采用三层折射高光毛玻璃、60fps 数据驱动生物节律微粒光场、非对称 Bento 布局、`Ctrl+K` / `⌘K` 全局光学检索面板、四栏偏好设置模态窗与右侧阅读足迹抽屉。
+- **Spatial Liquid Glass 空间玻璃工作台**：采用一体化认知代谢观测主舞台、3 层极光景深视差粒子场、非对称 Bento 布局、**Apple 官网式顶部全宽下拉搜索幕布（`Ctrl+K` / `⌘K`，支持 `200ms` 防抖即输即搜与 `↑`/`↓` 方向键选行）**、单层 `9px` 镜头浅景深浮层虚化、四栏偏好设置模态窗与右侧阅读足迹抽屉。
 - **认知代谢三环与语义星云**：实时呈现深层精读信号环、抗碎片定力环（基于真实测量停留时长，未测量时诚实显示待采集）与 256 维跨界视野熵环，配以 24 小时昼夜阅读节律光谱、256 维 PCA 真实语义星云图、历史遗珠唤醒胶囊与 60 秒正念呼吸校准舱。
 - **已保存记录与注意力时序**：从 `/items` 读取带时间的记录快照（支持派生 `.fts5` 索引毫秒级精确子串筛选、BM25 词法排序、256 维双语概念向量检索与 RRF 混合检索），每页 50 条，可加载更多。`items` 主表按规范化 URL 去重，同时独立时序表 `page_visits` 记录每次访问、前台可见阅读停留时长（`active_dwell_ms`）与最大滚动完读率（`max_scroll_pct`）。
 - **近 7 天实验分析**：只有点击按钮才请求 `/dashboard/visualization?days=7&force=true`，重新计算而不是复用旧缓存。分析范围是最近 7×24 小时，日趋势按 UTC；时间窗口可能跨 8 个日历日期。

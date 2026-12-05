@@ -621,8 +621,6 @@ watch(
   inset: 0;
   z-index: 1050;
   background: var(--backdrop-scrim);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   display: flex;
   align-items: center;
   justify-content: center;

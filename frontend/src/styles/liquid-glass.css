@@ -13,6 +13,7 @@
 }
 
 .spatial-shell {
+  color-scheme: dark;
   /* Core 5-color Obsidian Observatory palette */
   --bg-canvas: #07090f;
   --bg-atmosphere: radial-gradient(ellipse 80% 50% at 50% -8%, rgba(56, 189, 248, 0.09), transparent 64%),
@@ -20,9 +21,10 @@
   --surface-stage: rgba(13, 18, 30, 0.48);
   --glass-bg: rgba(12, 17, 28, 0.62);
   /* High-density ThickMaterial for floating modals & drawers: prevents text bleed-through */
-  --glass-bg-elevated: rgba(10, 14, 24, 0.96);
+  --glass-bg-elevated: rgba(10, 14, 24, 0.97);
   --glass-bg-subtle: rgba(255, 255, 255, 0.03);
-  --backdrop-scrim: rgba(2, 5, 12, 0.72);
+  --backdrop-scrim: rgba(2, 6, 16, 0.24);
+  --option-bg: #0c111d;
   --glass-rim-bright: rgba(255, 255, 255, 0.16);
   --glass-rim-mid: rgba(255, 255, 255, 0.05);
   --glass-rim-low: rgba(255, 255, 255, 0.015);
@@ -48,14 +50,16 @@
 }
 
 .spatial-shell.light-mode {
+  color-scheme: light;
   --bg-canvas: #f6f7fa;
   --bg-atmosphere: radial-gradient(ellipse 75% 45% at 50% -10%, rgba(14, 165, 233, 0.08), transparent 60%),
     linear-gradient(180deg, #f9fafc 0%, #f1f4f9 100%);
   --surface-stage: rgba(255, 255, 255, 0.64);
   --glass-bg: rgba(255, 255, 255, 0.78);
-  --glass-bg-elevated: rgba(255, 255, 255, 0.97);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.98);
   --glass-bg-subtle: rgba(15, 23, 42, 0.032);
-  --backdrop-scrim: rgba(15, 23, 42, 0.38);
+  --backdrop-scrim: rgba(15, 23, 42, 0.08);
+  --option-bg: #ffffff;
   --glass-rim-bright: rgba(255, 255, 255, 0.95);
   --glass-rim-mid: rgba(15, 23, 42, 0.07);
   --glass-rim-low: rgba(15, 23, 42, 0.03);
@@ -185,6 +189,10 @@
 .glass-select:focus {
   border-color: color-mix(in srgb, var(--primary-color) 65%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 15%, transparent);
+}
+.glass-select option {
+  background-color: var(--option-bg);
+  color: var(--text-primary);
 }
 
 .kbd-hint {
