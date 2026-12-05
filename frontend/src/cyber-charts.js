@@ -1,6 +1,7 @@
 import { init as initChart, use as registerECharts, graphic } from 'echarts/core'
 import { PieChart, GraphChart, LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent, GraphicComponent } from 'echarts/components'
+import { LabelLayout } from 'echarts/features'
 import { CanvasRenderer } from 'echarts/renderers'
 import { CATEGORY_KEYS } from './dashboard-data.js'
 
@@ -12,6 +13,7 @@ registerECharts([
   TooltipComponent,
   LegendComponent,
   GraphicComponent,
+  LabelLayout,
   CanvasRenderer,
 ])
 
@@ -26,12 +28,24 @@ const COLORS = {
   other: '#64748b',
 }
 
-const CHANNEL_TO_COLOR = {
-  edu: COLORS.learning,
-  ent: COLORS.entertainment,
-  news: COLORS.news,
-  soc: COLORS.social,
-  other: COLORS.other,
+const CHANNEL_TO_CATEGORY = {
+  edu: 'learning',
+  learning: 'learning',
+  ent: 'entertainment',
+  entertainment: 'entertainment',
+  news: 'news',
+  soc: 'social',
+  social: 'social',
+  tools: 'tools',
+  shopping: 'shopping',
+  other: 'other',
+}
+
+export function resolveStarCategory(star) {
+  const rawCat = typeof star?.category === 'string' ? star.category.trim().toLowerCase() : ''
+  if (rawCat && Object.hasOwn(COLORS, rawCat)) return rawCat
+  const rawCh = typeof star?.channel === 'string' ? star.channel.trim().toLowerCase() : ''
+  return CHANNEL_TO_CATEGORY[rawCh] || 'other'
 }
 
 const percentage = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null
@@ -106,50 +120,165 @@ export function statisticalStructure({ analysis, category = 'global', settings, 
   return { nodes, links }
 }
 
-function buildConstellationSeries(constellation, settings, ui) {
+function formatDwellBrief(ms) {
+  const sec = Math.round(Math.max(0, Number(ms || 0)) / 1000)
+  if (sec <= 0) return ''
+  if (sec < 60) return `${sec}s`
+  return `${Math.floor(sec / 60)}m ${sec % 60}s`
+}
+
+function buildConstellationSeries(constellation, category, settings, ui, labels) {
+  const isFiltered = category !== 'global'
+  const matchedIds = new Set()
+  for (const star of constellation.nodes) {
+    if (!isFiltered || resolveStarCategory(star) === category) {
+      matchedIds.add(star.id)
+    }
+  }
+  const bridgeNeighborIds = new Set()
+  if (isFiltered) {
+    for (const edge of (constellation.edges || [])) {
+      const srcIn = matchedIds.has(edge.source)
+      const dstIn = matchedIds.has(edge.target)
+      if (srcIn && !dstIn) bridgeNeighborIds.add(edge.target)
+      else if (dstIn && !srcIn) bridgeNeighborIds.add(edge.source)
+    }
+  }
+  const showFocusedLabels = isFiltered
+    ? matchedIds.size <= 22
+    : constellation.nodes.length <= 16
+
   const nodes = constellation.nodes.map(star => {
-    const color = CHANNEL_TO_COLOR[star.channel] || settings.themeColor
+    const starCat = resolveStarCategory(star)
+    const color = colorFor(starCat, settings)
     const dwellBoost = Math.min(14, Math.log1p(Math.max(0, Number(star.dwell_ms || 0)) / 15000) * 5)
+    const baseSize = Math.round(11 + dwellBoost)
+    const isMatch = matchedIds.has(star.id)
+    const isNeighbor = isFiltered && bridgeNeighborIds.has(star.id)
+
+    let symbolSize = baseSize
+    let opacity = 1
+    let shadowBlur = 14
+    let borderWidth = 1.2
+    let z = 2
+    if (isFiltered) {
+      if (isMatch) {
+        symbolSize = baseSize + 3
+        opacity = 1
+        shadowBlur = 18
+        borderWidth = 1.6
+        z = 4
+      } else if (isNeighbor) {
+        symbolSize = Math.max(9, baseSize - 1)
+        opacity = 0.58
+        shadowBlur = 6
+        borderWidth = 1.0
+        z = 3
+      } else {
+        symbolSize = Math.max(7, Math.round(baseSize * 0.72))
+        opacity = 0.13
+        shadowBlur = 0
+        borderWidth = 0
+        z = 1
+      }
+    }
+
     return {
       id: `star:${star.id}`,
       itemId: star.id,
+      starCategory: starCat,
+      domain: star.domain || '',
+      dwellMs: Number(star.dwell_ms || 0),
       name: star.title || star.domain || `#${star.id}`,
       value: [Number(star.x || 0) * 100, Number(star.y || 0) * 100, Number(star.dwell_ms || 0)],
       x: Number(star.x || 0) * 160,
       y: Number(star.y || 0) * 105,
-      symbolSize: Math.round(11 + dwellBoost),
+      symbolSize,
+      z,
       itemStyle: {
         color,
-        shadowBlur: 14,
+        opacity,
+        shadowBlur,
         shadowColor: color,
-        borderColor: settings.isLightMode ? '#ffffff' : 'rgba(255,255,255,0.55)',
-        borderWidth: 1.2,
+        borderColor: settings.isLightMode ? '#ffffff' : 'rgba(255,255,255,0.65)',
+        borderWidth,
       },
       label: {
-        show: constellation.nodes.length <= 16,
+        show: isMatch && showFocusedLabels,
         position: 'right',
+        distance: 6,
         formatter: params => {
           const raw = String(params.data?.name || '')
           return raw.length > 14 ? raw.slice(0, 14) + '…' : raw
         },
         color: ui.text,
         fontSize: 11,
+        fontWeight: isFiltered ? '600' : '400',
         fontFamily: ui.fontFamily,
+        textBorderColor: settings.isLightMode ? 'rgba(255,255,255,0.92)' : 'rgba(11,16,29,0.92)',
+        textBorderWidth: 3,
       },
     }
   })
 
-  const links = (constellation.edges || []).map(edge => ({
-    source: `star:${edge.source}`,
-    target: `star:${edge.target}`,
-    value: edge.similarity,
-    lineStyle: {
-      width: edge.bridge ? 2.0 : 1.1,
-      type: edge.bridge ? 'dashed' : 'solid',
-      color: edge.bridge ? settings.themeColor : (settings.isLightMode ? 'rgba(15,23,42,0.14)' : 'rgba(148,163,184,0.24)'),
-      curveness: 0.22,
-    },
-  }))
+  const activeColor = colorFor(category, settings)
+  const links = (constellation.edges || []).map(edge => {
+    if (!isFiltered) {
+      return {
+        source: `star:${edge.source}`,
+        target: `star:${edge.target}`,
+        value: edge.similarity,
+        lineStyle: {
+          width: edge.bridge ? 2.0 : 1.1,
+          type: edge.bridge ? 'dashed' : 'solid',
+          color: edge.bridge ? settings.themeColor : (settings.isLightMode ? 'rgba(15,23,42,0.14)' : 'rgba(148,163,184,0.24)'),
+          curveness: 0.22,
+        },
+      }
+    }
+    const srcIn = matchedIds.has(edge.source)
+    const dstIn = matchedIds.has(edge.target)
+    if (srcIn && dstIn) {
+      return {
+        source: `star:${edge.source}`,
+        target: `star:${edge.target}`,
+        value: edge.similarity,
+        lineStyle: {
+          width: 1.9,
+          type: 'solid',
+          color: activeColor,
+          opacity: 0.72,
+          curveness: 0.22,
+        },
+      }
+    }
+    if (srcIn || dstIn) {
+      return {
+        source: `star:${edge.source}`,
+        target: `star:${edge.target}`,
+        value: edge.similarity,
+        lineStyle: {
+          width: 2.1,
+          type: 'dashed',
+          color: settings.themeColor,
+          opacity: 0.85,
+          curveness: 0.22,
+        },
+      }
+    }
+    return {
+      source: `star:${edge.source}`,
+      target: `star:${edge.target}`,
+      value: edge.similarity,
+      lineStyle: {
+        width: 0.8,
+        type: 'solid',
+        color: settings.isLightMode ? 'rgba(15,23,42,0.04)' : 'rgba(148,163,184,0.06)',
+        opacity: 0.5,
+        curveness: 0.22,
+      },
+    }
+  })
 
   return {
     type: 'graph',
@@ -158,6 +287,23 @@ function buildConstellationSeries(constellation, settings, ui) {
     draggable: false,
     data: nodes,
     links,
+    labelLayout: {
+      hideOverlap: true,
+      moveOverlap: 'shiftY',
+    },
+    tooltip: {
+      formatter: params => {
+        if (params.dataType === 'edge') {
+          const pct = Math.round(Number(params.data?.value || 0) * 100)
+          return `256D Cos ${pct}%`
+        }
+        const d = params.data || {}
+        const catLabel = typeof labels?.categoryName === 'function' ? labels.categoryName(d.starCategory || 'other') : (d.starCategory || '')
+        const dwellText = formatDwellBrief(d.dwellMs)
+        const meta = [catLabel, d.domain, dwellText].filter(Boolean).join(' · ')
+        return meta ? `${d.name}\n${meta}` : String(d.name || '')
+      },
+    },
     emphasis: {
       focus: 'adjacency',
       scale: true,
@@ -352,16 +498,18 @@ export function buildCyberChartOptions({ analysis, category = 'global', settings
   }
 
   let graph
+  const hasCategorySample = category === 'global' || Number(analysis?.counts?.[category]) > 0
   const useLiveConstellation = analysis?.status === 'ready'
-    && category === 'global'
+    && hasCategorySample
     && Array.isArray(constellation?.nodes)
     && constellation.nodes.length >= 3
+    && (category === 'global' || constellation.nodes.some(star => resolveStarCategory(star) === category))
   if (useLiveConstellation) {
     graph = {
       textStyle,
       tooltip: tooltip('item'),
       graphic: [],
-      series: [buildConstellationSeries(constellation, settings, ui)],
+      series: [buildConstellationSeries(constellation, category, settings, ui, labels)],
     }
   } else {
     const structure = statisticalStructure({ analysis, category, settings, labels })

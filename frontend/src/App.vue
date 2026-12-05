@@ -375,7 +375,7 @@ import SpotlightModal from './components/SpotlightModal.vue'
 import PreferencesModal from './components/PreferencesModal.vue'
 import RecordsDrawer from './components/RecordsDrawer.vue'
 import { MESSAGES, ALLOWED_FONTS, DEFAULT_FONT, DIET_MODES } from './i18n/messages.js'
-import { createCyberCharts } from './cyber-charts.js'
+import { createCyberCharts, resolveStarCategory } from './cyber-charts.js'
 import { createLocalApi } from './local-api.js'
 import {
   analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage,
@@ -439,11 +439,14 @@ const highlightedRecordId = ref(null)
 const metabolismData = ref(null)
 
 const activeDietPreset = computed(() => DIET_MODES.find(m => m.id === settings.dietMode) || DIET_MODES[0])
-const isLiveConstellation = computed(() => (
-  analysis.value.status === 'ready'
-  && category.value === 'global'
-  && Number(metabolismData.value?.constellation?.nodeCount || 0) >= 3
-))
+const isLiveConstellation = computed(() => {
+  if (analysis.value.status !== 'ready') return false
+  const c = metabolismData.value?.constellation
+  if (!c || Number(c.nodeCount || 0) < 3 || !Array.isArray(c.nodes)) return false
+  if (category.value === 'global') return true
+  if (!(Number(analysis.value.counts?.[category.value]) > 0)) return false
+  return c.nodes.some(star => resolveStarCategory(star) === category.value)
+})
 const resolvedFontStack = computed(() => {
   const raw = settings.fontFamily || DEFAULT_FONT
   if (/Microsoft YaHei|PingFang SC|Songti SC/i.test(raw)) return raw
@@ -569,8 +572,18 @@ const sentimentMixLabel = computed(() => {
 const constellationBadgeText = computed(() => {
   if (!isLiveConstellation.value) return t.value.constellationFallbackBadge
   const c = metabolismData.value?.constellation
-  const nodes = Number(c?.nodeCount || 0)
-  const edges = Number(c?.edgeCount || 0)
+  if (category.value === 'global') {
+    const nodes = Number(c?.nodeCount || 0)
+    const edges = Number(c?.edgeCount || 0)
+    return edges > 0
+      ? `${t.value.constellationLiveBadge} (${nodes} · ${edges} ${t.value.constellationBridges})`
+      : `${t.value.constellationLiveBadge} (${nodes})`
+  }
+  const matchedIds = new Set(
+    (c?.nodes || []).filter(s => resolveStarCategory(s) === category.value).map(s => s.id)
+  )
+  const nodes = matchedIds.size
+  const edges = (c?.edges || []).filter(e => matchedIds.has(e.source) || matchedIds.has(e.target)).length
   return edges > 0
     ? `${t.value.constellationLiveBadge} (${nodes} · ${edges} ${t.value.constellationBridges})`
     : `${t.value.constellationLiveBadge} (${nodes})`
