@@ -56,12 +56,12 @@ Backend normalization:
 - Use the single-process loopback launcher `python scripts/run_backend.py`; the app also checks the actual peer IP, `Host`, and `Origin`. An OS file lock rejects another IDM API process using the same database.
 - `GET /health` is the only unauthenticated endpoint and returns only `{"status":"ok"}`. Local peer/Host/Origin checks still apply. It indicates process availability, not that analysis or all storage operations are healthy.
 - All other routes require `Authorization: Bearer <key>`. Keys in cookies or query parameters are not accepted. Invalid/missing keys return `401`; insufficient scope returns `403`.
-- The **collector** key can only `POST /collect` and `GET /session`. The **admin** key can use all data and analysis routes. `GET /session` returns `{"role":"admin"}` or `{"role":"collector"}`.
+- The **collector** key can only `POST /collect`, `POST /collect/batch` and `GET /session`. The **admin** key can use all data and analysis routes. `GET /session` returns `{"role":"admin"}` or `{"role":"collector"}`.
 - Keys are generated from separate 32-byte random values and loaded at process startup. Default credentials live beside the database as `idm.credentials.json`; logs print the path only. Optional environment keys must both be present, distinct, and 43–128 ASCII URL-safe characters. Empty or partial configuration stops startup.
 - Default exact browser origins: `http://127.0.0.1:5173`, `http://localhost:5173`, `http://127.0.0.1:4173`, `http://localhost:4173`. `IDM_FRONTEND_ORIGINS` can replace these with comma-separated exact loopback origins. Chrome extension origins must match `chrome-extension://[a-p]{32}`; knowing an extension ID does not bypass key authentication.
 - CORS permits GET/POST/DELETE and Authorization/Content-Type/X-IDM-Confirm headers. Credential cookies are disabled. Allowed preflight requests do not require a key; subsequent data requests do.
 - Protected responses include `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. Online docs and the OpenAPI route are disabled; this file is the maintained contract.
-- Authenticated request bodies are limited to 64 KiB normally, 10 MiB for `/import`, and 20 MiB for `/data/restore`, including bodies without Content-Length. The total read deadline is 10 seconds. At most four authenticated requests enter body processing at once. Data operations share an ordering lock; dashboard and full model computation instead use short SQLite transactions and version/job-state checks, permitting collection and deletion during inference. Both analysis routes retain a shared single model lock until their actual worker finishes, even after repeated caller cancellation.
+- Authenticated request bodies are limited to 64 KiB normally, 256 KiB for `/collect/batch`, 10 MiB for `/import`, and 20 MiB for `/data/restore`, including bodies without Content-Length. The total read deadline is 10 seconds. At most four authenticated requests enter body processing at once. Data operations share an ordering lock; dashboard and full model computation instead use short SQLite transactions and version/job-state checks, permitting collection and deletion during inference. Both analysis routes retain a shared single model lock until their actual worker finishes, even after repeated caller cancellation.
 - A request that cannot obtain capacity within 0.1 seconds or the data-operation gate within 2 seconds returns `503` with `Retry-After: 5`. Oversize bodies return `413`, malformed Content-Length or duplicate sensitive headers `400`, slow bodies `408`. These are resource bounds, not a completed load/denial-of-service certification. Model execution itself still lacks a hard execution deadline.
 
 ### 3.1 Ingestion
@@ -75,6 +75,12 @@ Backend normalization:
   - clients may remove a queued record only after validating non-negative integer acknowledgement fields, `failed == 0`, and `inserted + duplicates == 1`; HTTP 2xx alone is insufficient
   - schema validation failures return `422`. Keep rejected records available for inspection/correction; do not silently drop them or continuously retry an unchanged invalid payload
   - validation error entries contain only `type`, `loc` and `msg`; they do not echo request values or exception contexts. Invalid metadata such as non-finite numbers or lone surrogate escapes is also rejected as `422`
+
+- `POST /collect/batch`
+  - body: `{"items": [IngestItem, ...]}` (`1..50` items per batch, extra top-level fields forbidden, body limit `256 KiB`)
+  - accessible to both **collector** and **admin** keys
+  - validates all items upfront (`422` if any item fails schema validation), then inserts all items and embeddings atomically inside a single `BEGIN IMMEDIATE` transaction
+  - returns `{"inserted": n, "duplicates": m, "failed": 0}` where `n + m == len(items)`
 
 - `POST /import`
   - body: `multipart/form-data` file (`csv/json/jsonl`)
@@ -198,8 +204,9 @@ Both pagination modes preserve legitimate stored `tags`/`meta` JSON values, incl
 Historical job/result/history reads return `409` with `detail.code: "stored_analysis_invalid"` for malformed JSON, non-finite numbers, invalid UTF-8 text or more than 64 nested containers. The root object/array counts as level 1. These reads do not rewrite history or silently convert corruption to null; legitimate SQL NULL/JSON null remain missing measurements. A history list fails as a whole if a returned row is invalid. These checks do not constitute complete report business-schema validation.
 
 ### 3.4 Page-record lifecycle (admin only)
-- `GET /data/backup`
-  - downloads UTF-8 JSON named `idm-pages-backup.json`; at most 10,000 records and 20 MiB
+- `GET /data/backup?from_ts=&to_ts=`
+  - downloads UTF-8 JSON named `idm-pages-backup.json`; at most 10,000 records and 20 MiB per archive
+  - optional `from_ts` / `to_ts` (`0..253402300799999`) restrict the backup snapshot to `ts >= from_ts` / `ts <= to_ts` (`400` if `from_ts > to_ts`), allowing libraries larger than 10,000 records to be archived in bounded time windows
   - envelope: `format: "idm-page-records"`, `version: 1`, `exported_at` (Unix milliseconds), `items`, `sha256`
   - each item contains only `url,title,text,ts,source,lang,channel,author,tags,meta` under the ingestion contract; internal IDs/hashes/created-at timestamps, credentials, extension queues and derived analysis are excluded
   - SHA-256 covers the items array encoded with Python `json.dumps(ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))` as UTF-8. It detects accidental damage, not deliberate tampering by someone who can replace the file
@@ -212,11 +219,13 @@ Historical job/result/history reads return `409` with `detail.code: "stored_anal
   - returns `{"deleted":1,"analysis_cleared":true}`, or `404` when absent/outside the positive SQLite integer range
 - `DELETE /data` with `X-IDM-Confirm: delete-all`
   - deletes all page records, embeddings and derived analysis atomically; returns `{"deleted":n,"analysis_cleared":true}`
-- `POST /data/restore` with `X-IDM-Confirm: replace-records`
+- `POST /data/restore?mode=replace|merge`
+  - `mode=replace` (default) requires `X-IDM-Confirm: replace-records`; `mode=merge` requires `X-IDM-Confirm: merge-records`
   - body is the complete backup JSON, not multipart upload. The explicit confirmation header is also required for an empty backup
-  - validates format/version/schema/checksum before deleting anything; one transaction then replaces every page record, regenerates embeddings and clears derived analysis
-  - regenerates internal IDs/creation timestamps. The normalized page fields round-trip; this is a logical backup, not a byte-for-byte SQLite restore or migration of all historical database formats
-  - duplicate normalized URLs are an error; any failure rolls back deletion and all partial inserts. Returns `{"restored":n,"analysis_cleared":true}` on commit
+  - validates format/version/schema/checksum and rejects duplicate normalized URLs inside the backup (`422`) before modifying storage
+  - in `replace` mode, one transaction replaces every page record, regenerates embeddings, clears derived analysis, and returns `{"restored":n,"analysis_cleared":true}`
+  - in `merge` mode, one transaction inserts non-duplicate records (`preserve_text=True`) while keeping existing records intact, clears derived analysis only when `restored > 0`, and returns `{"restored":n,"duplicates":m,"mode":"merge","analysis_cleared":bool}`
+  - regenerates internal IDs/creation timestamps for newly inserted rows. The normalized page fields round-trip; this is a logical backup, not a byte-for-byte SQLite restore or migration of all historical database formats
   - request-task cancellation waits for the replacement worker to commit or roll back and close its connection before releasing data-operation/request capacity. Cancellation does not promise to undo an already authorized restore
   - bad schema/checksum/duplicates return `422`; storage failures return `500`; missing/wrong confirmation returns `400`
 - Transactional revision and original-job-state checks prevent either analysis route from republishing results after successful delete/restore. External updates also invalidate results through schema triggers; directly removing triggers or replacing live database files is unsupported.
@@ -229,12 +238,12 @@ Historical job/result/history reads return `409` with `detail.code: "stored_anal
 - Training defaults to `exclude_internal=true`: local domain names and non-public, multicast, reserved or site-local IP literals are excluded. IPv4-mapped IPv6 addresses use the embedded IPv4 classification; trailing domain dots are normalized. Disabling the option preserves those records.
 - This filter performs no DNS lookup or network request. It is not anonymization and does not detect private content in a public URL's path, query or text.
 - CSV column order is fixed for each view; zero-row results include the same header as nonempty results. CSV escaping preserves original values, including text beginning with formula characters; these exports target programmatic readers, not execution as spreadsheet formulas.
-- General export `tags`/`meta` preserve SQL NULL, JSON null and valid legacy JSON shapes, including UTF-8 JSON bytes. Malformed/non-finite/invalid-Unicode or more-than-64-container-deep values return the existing fixed `409` before delivery; they are never silently replaced with missing values. Training exports do not include or decode these unrelated fields. See `docs/export-json-integrity-2026-10-03.md`.
+- General export `tags`/`meta` preserve SQL NULL, JSON null and valid legacy JSON shapes, including UTF-8 JSON bytes. Malformed/non-finite/invalid-Unicode or more-than-64-container-deep values return the existing fixed `409` before delivery; they are never silently replaced with missing values. Training exports do not include or decode these unrelated fields. See `docs/archive/2026-10-03/export-json-integrity-2026-10-03.md`.
 - Export reads one consistent database snapshot incrementally and prepares a temporary file before sending a successful response. The default/max scanned row counts remain 5,000/200,000 and apply before training filtering/deduplication. JSON object field order is not part of the contract.
 - Resource budgets: 64 MiB total encoded output including wrappers/headers; 128 KiB combined source-field bytes per row checked before materializing the row in Python; 32 MiB training deduplication accounting (exact Python strings plus conservative per-entry overhead); at most two exports including their delivery phase. Select a smaller time window after a budget rejection.
 - Output/row/deduplication overflow returns `413`; preparation deadline or database unavailability returns `503`; temporary storage failure returns `507`; incompatible legacy values return `409`. Preparation uses a 15-second cooperative deadline, including SQLite progress checks; blocking OS calls are not hard-interrupted.
 - Successful export responses include an exact `Content-Length`. After preparation the DB is closed and downloads release the data-operation lock, while retaining bounded request/export capacity. Downloads have a 30-second total deadline and chunks of at most 64 KiB; consumers must reject incomplete downloads. Concurrent deletion/restoration does not alter an already prepared snapshot or write it back.
-- Temporary artifacts are explicitly closed on completion, delivery failure, disconnect and cancellation. Cancellation during preparation waits for the bounded worker and closes any result before releasing capacity. Windows files receive a private ACL before any browsing text is written. The ordinary export is not the versioned `/data/backup` format; backup encoding and restore limits remain separate, while delivery admission is shared. See `docs/bounded-exports-2026-10-03.md` for evidence and remaining limits.
+- Temporary artifacts are explicitly closed on completion, delivery failure, disconnect and cancellation. Cancellation during preparation waits for the bounded worker and closes any result before releasing capacity. Windows files receive a private ACL before any browsing text is written. The ordinary export is not the versioned `/data/backup` format; backup encoding and restore limits remain separate, while delivery admission is shared. See `docs/archive/2026-10-03/bounded-exports-2026-10-03.md` for evidence and remaining limits.
 
 ## 4. Important Clarification
 - The dashboard reads timestamped saved-record snapshots from `GET /items`, independently of analysis; pagination stays in one snapshot until refresh.
@@ -253,8 +262,8 @@ Historical job/result/history reads return `409` with `detail.code: "stored_anal
 - cache events are recorded in `analysis_jobs` (`cache_hit = 1`)
 
 ## 6. Error Contract
-- Startup holds exclusive database process ownership while marking leftover `queued`/`running` analysis jobs `failed`, before the service becomes ready. The fixed reason is `Analysis was interrupted before this service start; run it again.`; `finished_at`/`updated_at` record recovery detection time, not the actual interruption time. Other job fields and statuses remain unchanged; no automatic retry or result generation occurs. Recovery is atomic and failure prevents startup. See `docs/analysis-restart-recovery-2026-10-03.md`.
-- Database scopes preserve the first business/setup/commit error when ordinary rollback or close errors also occur; they always attempt close after rollback. A standalone commit/close failure remains visible. This is not a guarantee of cleanup after device failure or of rollback after a commit; see `docs/database-cleanup-errors-2026-10-03.md`.
+- Startup holds exclusive database process ownership while marking leftover `queued`/`running` analysis jobs `failed`, before the service becomes ready. The fixed reason is `Analysis was interrupted before this service start; run it again.`; `finished_at`/`updated_at` record recovery detection time, not the actual interruption time. Other job fields and statuses remain unchanged; no automatic retry or result generation occurs. Recovery is atomic and failure prevents startup. See `docs/archive/2026-10-03/analysis-restart-recovery-2026-10-03.md`.
+- Database scopes preserve the first business/setup/commit error when ordinary rollback or close errors also occur; they always attempt close after rollback. A standalone commit/close failure remains visible. This is not a guarantee of cleanup after device failure or of rollback after a commit; see `docs/archive/2026-10-03/database-cleanup-errors-2026-10-03.md`.
 - Collection, import, deletion, restore, lightweight statistics/summary, model analysis and export/backup preparation retain worker ownership through repeated request cancellation. Upload files remain open until import workers stop reading. Their existing success/error and transaction contracts remain unchanged; cancellation is not an undo operation.
 - Each application lifespan tracks these executor Futures and stops admitting new work before shutdown. Already accepted requests that have not started work return fixed `503` with `Retry-After: 5` after closing begins. Lifespan retains the OS database lock until registered workers finish, including Uvicorn's graceful-timeout cancellation path. This does not impose a hard model deadline, cover unregistered read handlers, or guarantee behavior under process crashes/OS force-kill; permanently blocked workers can keep graceful shutdown waiting.
 - invalid `/collect` request fields -> `422`; malformed/unsupported import files -> `400`
