@@ -36,6 +36,10 @@ def desktop_mode_enabled() -> bool:
     return os.environ.get("IDM_DESKTOP_MODE", "").strip().lower() in {"1", "true", "yes"}
 
 
+def demo_mode_enabled() -> bool:
+    return os.environ.get("IDM_DEMO_MODE", "").strip().lower() in {"1", "true", "yes"}
+
+
 def frontend_dist_dir() -> Path:
     configured = (os.environ.get("IDM_FRONTEND_DIST") or "").strip()
     if configured:
@@ -66,6 +70,8 @@ def serve_ui_asset(path: str) -> Optional[Response]:
     if rel == "index.html":
         html = raw.decode("utf-8", errors="replace")
         marker = '<meta name="idm-same-origin-api" content="1">'
+        if demo_mode_enabled():
+            marker += '<meta name="idm-demo-sandbox" content="1">'
         if marker not in html and "<head>" in html:
             html = html.replace("<head>", f"<head>{marker}", 1)
         return Response(content=html.encode("utf-8"), media_type="text/html; charset=utf-8")
