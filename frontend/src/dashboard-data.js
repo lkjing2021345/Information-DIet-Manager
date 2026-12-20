@@ -348,3 +348,40 @@ export function pendingPairingsList(payload) {
       expiresIn: Number.isSafeInteger(item.expires_in) ? item.expires_in : 0,
     }))
 }
+
+export function cognitiveMetabolismSnapshot(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !payload.rings || typeof payload.rings !== 'object'
+    || !Array.isArray(payload.circadian_hours)
+    || !payload.constellation || typeof payload.constellation !== 'object') {
+    throw new Error('Invalid cognitive metabolism response')
+  }
+  const cleanRing = ring => {
+    if (!ring || typeof ring !== 'object') return { score: null, target: 50 }
+    const score = typeof ring.score === 'number' && Number.isFinite(ring.score) && ring.score >= 0 && ring.score <= 100
+      ? Math.round(ring.score * 10) / 10
+      : null
+    const target = typeof ring.target === 'number' && Number.isFinite(ring.target) ? ring.target : 50
+    return { ...ring, score, target }
+  }
+  return {
+    generatedAt: payload.generated_at,
+    windowDays: payload.window_days,
+    dietMode: payload.diet_mode?.mode || 'balanced',
+    rings: {
+      deep_signal: cleanRing(payload.rings.deep_signal),
+      focus_calm: cleanRing(payload.rings.focus_calm),
+      perspective_entropy: cleanRing(payload.rings.perspective_entropy),
+    },
+    circadian_hours: payload.circadian_hours.slice(0, 24),
+    constellation: {
+      dim: payload.constellation.dim || null,
+      nodeCount: Number(payload.constellation.node_count || 0),
+      edgeCount: Number(payload.constellation.edge_count || 0),
+      crossDomainBridges: Number(payload.constellation.cross_domain_bridges || 0),
+      nodes: Array.isArray(payload.constellation.nodes) ? payload.constellation.nodes : [],
+      edges: Array.isArray(payload.constellation.edges) ? payload.constellation.edges : [],
+    },
+    serendipity: Array.isArray(payload.serendipity) ? payload.serendipity : [],
+  }
+}
