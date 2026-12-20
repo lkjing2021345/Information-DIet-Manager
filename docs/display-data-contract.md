@@ -43,4 +43,4 @@
 
 API/SQLite 与前端浏览器验证使用临时数据库和合成记录。指标回归以可控预测、向量和后端桩验证边界，不下载或执行真实模型。真实模型的预测质量、词典兼容性、性能及训练可重复性需要独立验收。
 
-本契约对应的自动回归位于 `src/hyh/tests/test_item_pagination.py`、`src/hyh/tests/test_dashboard_visualization.py`、指标测试以及 `frontend/tests/`。本轮结果与剩余门槛见 [本轮报告](security-display-2026-10-03.md)。
+本契约对应的自动回归位于 `src/hyh/tests/test_item_pagination.py`、`src/hyh/tests/test_dashboard_visualization.py`、指标测试以及 `frontend/tests/`。本轮结果与剩余门槛见 [本轮报告](archive/2026-10-03/security-display-2026-10-03.md)。

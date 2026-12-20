@@ -223,3 +223,165 @@ export function safeHttpUrl(value) {
     return null
   }
 }
+
+export function formatDwellDuration(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return null
+  const totalSec = Math.round(ms / 1000)
+  if (totalSec < 60) return `${Math.max(1, totalSec)}s`
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`
+  const hours = Math.floor(mins / 60)
+  const remMins = mins % 60
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`
+}
+
+export function attentionSummary(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !payload.totals || typeof payload.totals !== 'object' || Array.isArray(payload.totals)) {
+    throw new Error('Invalid attention summary response')
+  }
+  const t = payload.totals
+  const intFields = ['unique_pages', 'total_visits', 'revisit_pages', 'total_dwell_ms', 'measured_visits', 'deep_visits', 'skim_visits', 'rapid_switch_pairs']
+  if (intFields.some(k => !Number.isSafeInteger(t[k]) || t[k] < 0)) {
+    throw new Error('Invalid attention totals')
+  }
+  const deepPercent = t.deep_visit_ratio === null ? null : ratioPercent(t.deep_visit_ratio)
+  const switchPercent = t.rapid_switch_ratio === null ? null : ratioPercent(t.rapid_switch_ratio)
+  const channelDwell = {}
+  for (const key of CHANNEL_KEYS) {
+    const val = payload.channel_dwell_ms?.[key] ?? 0
+    if (!Number.isSafeInteger(val) || val < 0) throw new Error('Invalid channel dwell')
+    channelDwell[key] = val
+  }
+  return {
+    uniquePages: t.unique_pages,
+    totalVisits: t.total_visits,
+    revisitPages: t.revisit_pages,
+    totalDwellMs: t.total_dwell_ms,
+    measuredVisits: t.measured_visits,
+    avgDwellMs: Number.isSafeInteger(t.avg_dwell_ms) ? t.avg_dwell_ms : null,
+    deepPercent,
+    switchPercent,
+    channelDwell,
+    topPages: Array.isArray(payload.top_pages) ? payload.top_pages.slice(0, 5) : [],
+  }
+}
+
+export function rankedSearchResults(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !Array.isArray(payload.items) || !Number.isSafeInteger(payload.total) || payload.total < 0) {
+    throw new Error('Invalid ranked search response')
+  }
+  return {
+    query: String(payload.query || ''),
+    mode: String(payload.mode || 'hybrid'),
+    total: payload.total,
+    items: payload.items,
+  }
+}
+
+export function similarItemsList(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !Number.isSafeInteger(payload.item_id) || !Array.isArray(payload.items)) {
+    throw new Error('Invalid similar items response')
+  }
+  return {
+    itemId: payload.item_id,
+    items: payload.items.filter(item => item && Number.isSafeInteger(item.id)),
+  }
+}
+
+export function inferenceEngineStatus(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || typeof payload.onnxruntime_installed !== 'boolean'
+    || !payload.embedding || typeof payload.embedding !== 'object'
+    || !payload.analysis || typeof payload.analysis !== 'object') {
+    throw new Error('Invalid inference status response')
+  }
+  const emb = payload.embedding
+  if (typeof emb.model !== 'string' || !emb.model
+    || !Number.isSafeInteger(emb.dim) || emb.dim <= 0
+    || !Number.isSafeInteger(emb.total_items) || emb.total_items < 0
+    || !Number.isSafeInteger(emb.indexed_active_model) || emb.indexed_active_model < 0
+    || !Number.isSafeInteger(emb.needs_reindex) || emb.needs_reindex < 0) {
+    throw new Error('Invalid embedding status fields')
+  }
+  return {
+    onnxInstalled: payload.onnxruntime_installed,
+    embeddingBackend: String(emb.backend || 'hybrid-concept'),
+    embeddingModel: emb.model,
+    embeddingDim: emb.dim,
+    totalItems: emb.total_items,
+    indexedActive: emb.indexed_active_model,
+    needsReindex: emb.needs_reindex,
+    classifierBackend: String(payload.analysis.classifier_backend || 'rule-hybrid'),
+    sentimentBackend: String(payload.analysis.sentiment_backend || 'lexicon-hybrid'),
+  }
+}
+
+export function reindexAcknowledgement(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !Number.isSafeInteger(payload.reindexed) || payload.reindexed < 0
+    || !Number.isSafeInteger(payload.remaining) || payload.remaining < 0
+    || typeof payload.model !== 'string' || !Number.isSafeInteger(payload.dim)) {
+    throw new Error('Invalid reindex acknowledgement')
+  }
+  return {
+    reindexed: payload.reindexed,
+    remaining: payload.remaining,
+    model: payload.model,
+    dim: payload.dim,
+  }
+}
+
+export function pendingPairingsList(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !Array.isArray(payload.pending)) {
+    throw new Error('Invalid pending pairings response')
+  }
+  return payload.pending
+    .filter(item => item && typeof item.request_id === 'string' && typeof item.verification_code === 'string')
+    .map(item => ({
+      requestId: item.request_id,
+      clientName: String(item.client_name || 'Chrome Extension'),
+      verificationCode: item.verification_code,
+      expiresIn: Number.isSafeInteger(item.expires_in) ? item.expires_in : 0,
+    }))
+}
+
+export function cognitiveMetabolismSnapshot(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || !payload.rings || typeof payload.rings !== 'object'
+    || !Array.isArray(payload.circadian_hours)
+    || !payload.constellation || typeof payload.constellation !== 'object') {
+    throw new Error('Invalid cognitive metabolism response')
+  }
+  const cleanRing = ring => {
+    if (!ring || typeof ring !== 'object') return { score: null, target: 50 }
+    const score = typeof ring.score === 'number' && Number.isFinite(ring.score) && ring.score >= 0 && ring.score <= 100
+      ? Math.round(ring.score * 10) / 10
+      : null
+    const target = typeof ring.target === 'number' && Number.isFinite(ring.target) ? ring.target : 50
+    return { ...ring, score, target }
+  }
+  return {
+    generatedAt: payload.generated_at,
+    windowDays: payload.window_days,
+    dietMode: payload.diet_mode?.mode || 'balanced',
+    rings: {
+      deep_signal: cleanRing(payload.rings.deep_signal),
+      focus_calm: cleanRing(payload.rings.focus_calm),
+      perspective_entropy: cleanRing(payload.rings.perspective_entropy),
+    },
+    circadian_hours: payload.circadian_hours.slice(0, 24),
+    constellation: {
+      dim: payload.constellation.dim || null,
+      nodeCount: Number(payload.constellation.node_count || 0),
+      edgeCount: Number(payload.constellation.edge_count || 0),
+      crossDomainBridges: Number(payload.constellation.cross_domain_bridges || 0),
+      nodes: Array.isArray(payload.constellation.nodes) ? payload.constellation.nodes : [],
+      edges: Array.isArray(payload.constellation.edges) ? payload.constellation.edges : [],
+    },
+    serendipity: Array.isArray(payload.serendipity) ? payload.serendipity : [],
+  }
+}

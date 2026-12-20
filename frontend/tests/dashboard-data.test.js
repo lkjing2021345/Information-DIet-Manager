@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   dailySeries, ratioPercent, analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage, safeHttpUrl,
   librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
+  formatDwellDuration, attentionSummary, rankedSearchResults, similarItemsList,
+  inferenceEngineStatus, reindexAcknowledgement, pendingPairingsList,
 } from '../src/dashboard-data.js'
 
 const day = (date, values = {}) => ({ date, count: 5, repeat_ratio: 0, positive_ratio: 1, negative_ratio: 0, neutral_ratio: 0, ...values })
@@ -149,4 +151,49 @@ test('timezone-aware dailySeries and library/history/import adapters validate co
   assert.equal(history.runs[0].repeatPercent, 50)
   assert.deepEqual(importAcknowledgement({ inserted: 3, duplicates: 1, failed: 0 }), { inserted: 3, duplicates: 1, failed: 0 })
   assert.throws(() => importAcknowledgement({ inserted: -1, duplicates: 0, failed: 0 }))
+})
+
+test('attentionSummary, formatDwellDuration, rankedSearchResults and similarItemsList preserve missing semantics', () => {
+  assert.equal(formatDwellDuration(0), null)
+  assert.equal(formatDwellDuration(null), null)
+  assert.equal(formatDwellDuration(42000), '42s')
+  assert.equal(formatDwellDuration(135000), '2m 15s')
+  assert.equal(formatDwellDuration(3900000), '1h 5m')
+
+  const att = attentionSummary({
+    totals: {
+      unique_pages: 4, total_visits: 7, revisit_pages: 2, total_dwell_ms: 240000,
+      measured_visits: 4, avg_dwell_ms: 60000, deep_visits: 1, skim_visits: 1,
+      deep_visit_ratio: 0.25, rapid_switch_pairs: 2, rapid_switch_ratio: 0.333333,
+    },
+    channel_dwell_ms: { ent: 0, edu: 200000, news: 40000, soc: 0, other: 0 },
+    top_pages: [{ id: 1, title: 'Paper' }],
+  })
+  assert.equal(att.deepPercent, 25)
+  assert.equal(att.channelDwell.edu, 200000)
+  assert.throws(() => attentionSummary({ totals: { unique_pages: -1 } }))
+
+  const ranked = rankedSearchResults({ query: 'rust', mode: 'hybrid', total: 1, items: [{ id: 1, title: 'Rust' }] })
+  assert.equal(ranked.total, 1)
+  const sim = similarItemsList({ item_id: 1, items: [{ id: 2, title: 'Tokio', similarity_score: 0.81 }] })
+  assert.equal(sim.items.length, 1)
+
+  const inf = inferenceEngineStatus({
+    onnxruntime_installed: true,
+    embedding: { backend: 'onnxruntime', model: 'onnx:bge-micro-zh-int8:64', dim: 64, total_items: 10, indexed_active_model: 8, needs_reindex: 2 },
+    analysis: { classifier_backend: 'onnxruntime', sentiment_backend: 'onnxruntime', experimental: true },
+  })
+  assert.equal(inf.onnxInstalled, true)
+  assert.equal(inf.needsReindex, 2)
+  assert.throws(() => inferenceEngineStatus({ onnxruntime_installed: 'yes' }))
+
+  const reidx = reindexAcknowledgement({ reindexed: 2, remaining: 0, model: 'hybrid-concept-v2', dim: 256 })
+  assert.equal(reidx.reindexed, 2)
+
+  const pending = pendingPairingsList({
+    pending: [{ request_id: 'req_abc1234567890123', client_name: 'IDM Chrome Extension', verification_code: '482-917', expires_in: 115 }],
+  })
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].verificationCode, '482-917')
+  assert.throws(() => pendingPairingsList({ pending: 'bad' }))
 })
