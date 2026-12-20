@@ -383,6 +383,29 @@ export function cognitiveMetabolismSnapshot(payload) {
       edges: Array.isArray(payload.constellation.edges) ? payload.constellation.edges : [],
     },
     serendipity: Array.isArray(payload.serendipity) ? payload.serendipity : [],
+    feed_snacking: payload.feed_snacking && typeof payload.feed_snacking === 'object'
+      ? {
+          total_dwell_ms: Math.max(0, Number(payload.feed_snacking.total_dwell_ms || 0)),
+          session_count: Math.max(0, Number(payload.feed_snacking.session_count || 0)),
+          scroll_bursts: Math.max(0, Number(payload.feed_snacking.scroll_bursts || 0)),
+          top_hosts: Array.isArray(payload.feed_snacking.top_hosts) ? payload.feed_snacking.top_hosts : [],
+        }
+      : { total_dwell_ms: 0, session_count: 0, scroll_bursts: 0, top_hosts: [] },
+    window_delta: payload.window_delta && typeof payload.window_delta === 'object'
+      ? {
+          has_baseline: Boolean(payload.window_delta.has_baseline),
+          deep_pct_delta: typeof payload.window_delta.deep_pct_delta === 'number' && Number.isFinite(payload.window_delta.deep_pct_delta)
+            ? payload.window_delta.deep_pct_delta
+            : null,
+          focus_calm_delta: typeof payload.window_delta.focus_calm_delta === 'number' && Number.isFinite(payload.window_delta.focus_calm_delta)
+            ? payload.window_delta.focus_calm_delta
+            : null,
+          feed_dwell_delta_ms: typeof payload.window_delta.feed_dwell_delta_ms === 'number' && Number.isFinite(payload.window_delta.feed_dwell_delta_ms)
+            ? payload.window_delta.feed_dwell_delta_ms
+            : null,
+          prev_measured_visits: Math.max(0, Number(payload.window_delta.prev_measured_visits || 0)),
+        }
+      : { has_baseline: false, deep_pct_delta: null, focus_calm_delta: null, feed_dwell_delta_ms: null, prev_measured_visits: 0 },
   }
 }
 
@@ -420,7 +443,9 @@ export function isMediaConsumptionUrl(rawUrl) {
   return false
 }
 
-export function classifyDigestionTier({ url = '', dwellMs = 0, scrollPct = 0 } = {}) {
+export function classifyDigestionTier({ url = '', dwellMs = 0, scrollPct = 0, digestionOverride = null } = {}) {
+  if (digestionOverride === 'deep') return 'deep'
+  if (digestionOverride === 'dismissed') return 'steady'
   const ms = Math.max(0, Number(dwellMs || 0))
   const sc = typeof scrollPct === 'number' && Number.isFinite(scrollPct) ? scrollPct : 0
   if (isMediaConsumptionUrl(url)) {

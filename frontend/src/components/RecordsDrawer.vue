@@ -160,6 +160,7 @@
                   {
                     'is-highlighted': highlightedId && Number(item.id) === Number(highlightedId),
                     'is-skim-expanded': expandedSkims[item.id],
+                    'is-starred-card': Boolean(item.curation?.starred),
                   },
                 ]"
                 :data-record-id="item.id"
@@ -168,7 +169,7 @@
                 <div v-if="!isGalleryWide" class="timeline-dot" :class="`dot-${digestionTier(item)}`"></div>
 
                 <div class="timeline-card" @click="onCardBodyClick(item, $event)">
-                  <!-- Top Meta Row + Inline 256-D Resonance Trigger (placed BEFORE <a class='title'> to preserve Shift+Tab focus contract) -->
+                  <!-- Top Meta Row + Curation & 256-D Resonance Triggers (placed BEFORE <a class='title'> to preserve Shift+Tab focus contract) -->
                   <div class="timeline-meta">
                     <div class="meta-left">
                       <time class="time">{{ formatShortTime(item.ts) }}</time>
@@ -176,10 +177,22 @@
                       <span v-if="tierBadgeText(item)" class="tier-pill" :class="`pill-${digestionTier(item)}`">
                         {{ tierBadgeText(item) }}
                       </span>
+                      <span
+                        v-if="curatedCategoryLabel(item)"
+                        class="curated-cat-chip"
+                        data-testid="curated-cat-badge"
+                      >{{ curatedCategoryLabel(item) }}</span>
                     </div>
 
                     <div class="meta-right">
                       <span v-if="compactTelemetry(item)" class="telemetry-readout">{{ compactTelemetry(item) }}</span>
+                      <button
+                        v-if="digestionTier(item) === 'continue'"
+                        type="button"
+                        class="mark-digested-btn"
+                        data-testid="mark-digested-btn"
+                        @click.stop="$emit('curate-item', { item_id: item.id, digestion_override: 'deep' })"
+                      >{{ t.markDigestedBtn }}</button>
                       <button
                         v-if="digestionTier(item) !== 'skim' && (item.nutrition || nutritionEnabled)"
                         type="button"
@@ -210,6 +223,24 @@
                         </svg>
                         <span>{{ resonanceLoadingId === item.id ? t.resonanceLoading : t.resonanceBtn }}</span>
                       </button>
+                      <button
+                        v-if="digestionTier(item) !== 'skim' || expandedSkims[item.id] || expandedCurationId === item.id"
+                        type="button"
+                        class="curate-spark-btn"
+                        :class="{ active: expandedCurationId === item.id || hasManualCuration(item) }"
+                        :title="t.curateBtn"
+                        data-testid="curate-item-toggle"
+                        @click.stop="toggleCurationPanel(item)"
+                      >{{ t.curateBtn }}</button>
+                      <button
+                        type="button"
+                        class="star-gem-btn"
+                        :class="{ 'is-starred': Boolean(item.curation?.starred) }"
+                        :aria-pressed="Boolean(item.curation?.starred)"
+                        :title="item.curation?.starred ? t.unstarBtnTitle : t.starBtnTitle"
+                        data-testid="star-item-btn"
+                        @click.stop="$emit('curate-item', { item_id: item.id, starred: !item.curation?.starred })"
+                      >{{ item.curation?.starred ? '★' : '☆' }}</button>
                     </div>
                   </div>
 
@@ -236,6 +267,72 @@
                       class="mini-item-tag"
                       :class="{ matched: selectedTags.includes(tg) }"
                     >#{{ tg }}</span>
+                  </div>
+
+                  <!-- Inline Human Taste Curation Panel (tabindex=-1 preserves Shift+Tab focus-trap contract) -->
+                  <div
+                    v-if="expandedCurationId === item.id"
+                    class="inline-curation-card"
+                    data-testid="curation-panel"
+                    @click.stop
+                  >
+                    <div class="curation-head-row">
+                      <span class="curation-label">{{ t.curateCatLabel }}</span>
+                      <button
+                        v-if="digestionTier(item) === 'continue'"
+                        type="button"
+                        tabindex="-1"
+                        class="curation-digest-action"
+                        data-testid="dismiss-continue-btn"
+                        @click.stop="$emit('curate-item', { item_id: item.id, digestion_override: 'dismissed' })"
+                      >{{ t.dismissContinueBtn }}</button>
+                      <button
+                        v-else-if="item.curation?.digestion_override"
+                        type="button"
+                        tabindex="-1"
+                        class="curation-digest-action"
+                        data-testid="reset-digestion-btn"
+                        @click.stop="$emit('curate-item', { item_id: item.id, clear_digestion_override: true })"
+                      >{{ t.resetDigestionBtn }}</button>
+                    </div>
+                    <div class="curation-cat-pills">
+                      <button
+                        type="button"
+                        tabindex="-1"
+                        class="curation-cat-pill"
+                        :class="{ active: !item.curation?.custom_category }"
+                        data-testid="curate-cat-auto"
+                        @click.stop="$emit('curate-item', { item_id: item.id, clear_custom_category: true })"
+                      >{{ t.curateCatAuto }}</button>
+                      <button
+                        v-for="catKey in CANONICAL_CURATION_CATEGORIES"
+                        :key="catKey"
+                        type="button"
+                        tabindex="-1"
+                        class="curation-cat-pill"
+                        :class="{ active: item.curation?.custom_category === catKey }"
+                        :data-testid="`curate-cat-${catKey}`"
+                        @click.stop="$emit('curate-item', { item_id: item.id, custom_category: catKey })"
+                      >{{ t.curateCategories?.[catKey] || catKey }}</button>
+                    </div>
+                    <div class="curation-tags-row">
+                      <input
+                        v-model="curationTagsDraft"
+                        type="text"
+                        tabindex="-1"
+                        class="curation-tags-input"
+                        :placeholder="t.curateTagsPlaceholder"
+                        data-testid="curate-tags-input"
+                        @keydown.enter.prevent="submitCustomTags(item)"
+                      />
+                      <button
+                        type="button"
+                        tabindex="-1"
+                        class="curation-tags-save"
+                        data-testid="curate-tags-save"
+                        @click.stop="submitCustomTags(item)"
+                      >{{ t.curateSaveTags }}</button>
+                    </div>
                   </div>
 
                   <!-- Inline Information Nutrition Facts Label (tabindex=-1 preserves Shift+Tab focus-trap contract) -->
@@ -353,8 +450,10 @@ const props = defineProps({
   t: { type: Object, required: true },
 })
 
-const emit = defineEmits(['close', 'load-more', 'find-resonance', 'analyze-nutrition'])
+const emit = defineEmits(['close', 'load-more', 'find-resonance', 'analyze-nutrition', 'curate-item'])
 const dialogRef = ref(null)
+
+const CANONICAL_CURATION_CATEGORIES = ['Learning', 'Entertainment', 'News', 'Social', 'Tools', 'Shopping', 'Other']
 
 const isGalleryWide = ref(false)
 const activeLens = ref('all')
@@ -362,6 +461,8 @@ const selectedTags = ref([])
 const showAllTags = ref(false)
 const expandedResonanceId = ref(null)
 const expandedNutritionId = ref(null)
+const expandedCurationId = ref(null)
+const curationTagsDraft = ref('')
 const expandedSkims = reactive({})
 
 defineExpose({
@@ -378,6 +479,8 @@ watch(
       selectedTags.value = []
       showAllTags.value = false
       expandedResonanceId.value = null
+      expandedCurationId.value = null
+      curationTagsDraft.value = ''
       isGalleryWide.value = false
       await nextTick()
       scrollToHighlighted()
@@ -417,11 +520,12 @@ function openExternalUrl(url) {
 }
 
 function itemTags(item) {
+  const curated = Array.isArray(item?.curation?.custom_tags) ? item.curation.custom_tags : []
   const base = Array.isArray(item?.tags) ? item.tags : []
   const refined = Array.isArray(item?.nutrition?.refined_tags) ? item.nutrition.refined_tags : []
   const out = []
   const seen = new Set()
-  for (const raw of [...base, ...refined]) {
+  for (const raw of [...curated, ...base, ...refined]) {
     if (typeof raw !== 'string') continue
     const clean = raw.trim()
     if (!clean) continue
@@ -431,6 +535,38 @@ function itemTags(item) {
     out.push(clean)
   }
   return out
+}
+
+function curatedCategoryLabel(item) {
+  const cat = item?.curation?.custom_category
+  if (!cat) return ''
+  return props.t.curateCategories?.[cat] || cat
+}
+
+function hasManualCuration(item) {
+  const c = item?.curation
+  if (!c) return false
+  return Boolean(c.custom_category || c.digestion_override || (Array.isArray(c.custom_tags) && c.custom_tags.length))
+}
+
+function toggleCurationPanel(item) {
+  if (expandedCurationId.value === item.id) {
+    expandedCurationId.value = null
+    curationTagsDraft.value = ''
+    return
+  }
+  expandedCurationId.value = item.id
+  const existing = Array.isArray(item?.curation?.custom_tags) ? item.curation.custom_tags : []
+  curationTagsDraft.value = existing.join(', ')
+}
+
+function submitCustomTags(item) {
+  const parsed = curationTagsDraft.value
+    .split(/[,，\s#]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .slice(0, 8)
+  emit('curate-item', { item_id: item.id, custom_tags: parsed })
 }
 
 function nutritionQualityClass(nutrition) {
@@ -483,6 +619,7 @@ function digestionTier(item) {
     url: item?.url || '',
     dwellMs: dwellMsOf(item),
     scrollPct: scrollPctOf(item),
+    digestionOverride: item?.curation?.digestion_override || null,
   })
 }
 
@@ -529,6 +666,7 @@ const tagFilteredItems = computed(() => {
 
 const lensItems = computed(() => {
   const list = props.records.items || []
+  if (activeLens.value === 'starred') return list.filter(it => Boolean(it?.curation?.starred))
   if (activeLens.value === 'deep') return list.filter(it => digestionTier(it) === 'deep')
   if (activeLens.value === 'continue') return list.filter(it => digestionTier(it) === 'continue')
   if (activeLens.value === 'skim') return list.filter(it => digestionTier(it) === 'skim')
@@ -554,7 +692,7 @@ const hasMeasuredDwell = computed(() => tagFilteredItems.value.some(it => dwellM
 
 const tierCounts = computed(() => {
   const items = tagFilteredItems.value
-  let deep = 0, cont = 0, skim = 0, revisit = 0, steady = 0
+  let deep = 0, cont = 0, skim = 0, revisit = 0, steady = 0, starred = 0
   for (const it of items) {
     const tier = digestionTier(it)
     if (tier === 'deep') deep++
@@ -562,8 +700,9 @@ const tierCounts = computed(() => {
     else if (tier === 'continue') { cont++; steady++ }
     else steady++
     if (visitsOf(it) >= 2) revisit++
+    if (it?.curation?.starred) starred++
   }
-  return { all: items.length, deep, continue: cont, skim, revisit, steady }
+  return { all: items.length, starred, deep, continue: cont, skim, revisit, steady }
 })
 
 const tierPercents = computed(() => {
@@ -575,13 +714,19 @@ const tierPercents = computed(() => {
   }
 })
 
-const lensOptions = computed(() => [
-  { id: 'all', label: props.t.lensAll, count: tierCounts.value.all, dot: null },
-  { id: 'deep', label: props.t.lensDeep, count: tierCounts.value.deep, dot: '#10b981' },
-  { id: 'continue', label: props.t.lensContinue, count: tierCounts.value.continue, dot: '#38bdf8' },
-  { id: 'skim', label: props.t.lensShallow, count: tierCounts.value.skim, dot: '#f59e0b' },
-  { id: 'revisit', label: props.t.lensRevisit, count: tierCounts.value.revisit, dot: '#818cf8' },
-])
+const lensOptions = computed(() => {
+  const base = [
+    { id: 'all', label: props.t.lensAll, count: tierCounts.value.all, dot: null },
+    { id: 'deep', label: props.t.lensDeep, count: tierCounts.value.deep, dot: '#10b981' },
+    { id: 'continue', label: props.t.lensContinue, count: tierCounts.value.continue, dot: '#38bdf8' },
+    { id: 'skim', label: props.t.lensShallow, count: tierCounts.value.skim, dot: '#f59e0b' },
+    { id: 'revisit', label: props.t.lensRevisit, count: tierCounts.value.revisit, dot: '#818cf8' },
+  ]
+  if (tierCounts.value.starred > 0 || activeLens.value === 'starred') {
+    base.splice(1, 0, { id: 'starred', label: props.t.lensStarred, count: tierCounts.value.starred, dot: '#fbbf24' })
+  }
+  return base
+})
 
 const tagStats = computed(() => {
   const counts = new Map()
@@ -645,7 +790,7 @@ function toggleResonance(id) {
 }
 
 function onCardBodyClick(item, event) {
-  if (digestionTier(item) === 'skim' && !event.target.closest('a, button')) {
+  if (digestionTier(item) === 'skim' && !event.target.closest('a, button, input')) {
     expandedSkims[item.id] = !expandedSkims[item.id]
   }
 }
@@ -1518,6 +1663,180 @@ a.title:focus-visible {
 }
 .nutri-v.is-tip {
   color: var(--text-secondary);
+}
+
+.stream-item.is-starred-card .timeline-card {
+  border-color: rgba(251, 191, 36, 0.36);
+}
+
+.curated-cat-chip {
+  font-size: 0.66rem;
+  font-weight: 620;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 32%, transparent);
+}
+
+.mark-digested-btn,
+.curate-spark-btn,
+.star-gem-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-bg-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 570;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.mark-digested-btn {
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.36);
+  background: rgba(16, 185, 129, 0.1);
+}
+.mark-digested-btn:hover {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: #10b981;
+}
+
+.curate-spark-btn:hover,
+.curate-spark-btn.active {
+  color: var(--primary-color);
+  border-color: color-mix(in srgb, var(--primary-color) 48%, transparent);
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+}
+
+.star-gem-btn {
+  padding: 2px 6px;
+  font-size: 0.76rem;
+  line-height: 1.1;
+}
+.star-gem-btn:hover {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+.star-gem-btn.is-starred {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(251, 191, 36, 0.13);
+}
+
+.mark-digested-btn:focus-visible,
+.curate-spark-btn:focus-visible,
+.star-gem-btn:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+.inline-curation-card {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--glass-bg-subtle);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 28%, var(--hairline));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.curation-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.curation-label {
+  font-size: 0.69rem;
+  font-weight: 620;
+  color: var(--text-secondary);
+}
+
+.curation-digest-action {
+  border: 1px solid var(--hairline-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font: inherit;
+  font-size: 0.67rem;
+  cursor: pointer;
+}
+.curation-digest-action:hover {
+  color: var(--primary-color);
+  border-color: var(--primary-color);
+}
+
+.curation-cat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.curation-cat-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--input-bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.69rem;
+  font-weight: 540;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.curation-cat-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--hairline-strong);
+}
+.curation-cat-pill.active {
+  color: #ffffff;
+  font-weight: 620;
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+}
+
+.curation-tags-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.curation-tags-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.74rem;
+}
+
+.curation-tags-save {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--primary-color) 42%, transparent);
+  background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+  color: var(--primary-color);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.curation-tags-save:hover {
+  background: color-mix(in srgb, var(--primary-color) 22%, transparent);
 }
 
 @media (max-width: 720px) {

@@ -464,6 +464,7 @@
       @load-more="fetchRecords(true)"
       @find-resonance="loadDrawerItemResonance"
       @analyze-nutrition="analyzeItemNutrition"
+      @curate-item="updateItemCuration"
     />
   </div>
 </template>
@@ -988,8 +989,13 @@ async function submitImport() {
 async function downloadExport() {
   const view = exportOptions.view, fmt = exportOptions.fmt
   await dataAction(async () => {
-    const path = view === 'training' ? '/export/lsj/training' : '/export/lsj'
-    const params = view === 'training' ? { fmt } : { view, fmt }
+    const isTraining = view === 'training' || view === 'curated'
+    const path = isTraining ? '/export/lsj/training' : '/export/lsj'
+    const params = view === 'curated'
+      ? { fmt, label_field: 'curated' }
+      : view === 'training'
+        ? { fmt }
+        : { view, fmt }
     const { data } = await api.get(path, { params, responseType: 'blob' })
     triggerBrowserDownload(data, `idm-export-${view}.${fmt}`)
   }, t.value.exportDone, { clearView: false })
@@ -1227,6 +1233,32 @@ async function analyzeItemNutrition(itemId, force = false) {
   }
 }
 
+async function updateItemCuration(patch) {
+  if (!connected.value || !api || maintenance.value || !patch?.item_id) return
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.post('/curation/item', patch, {
+      headers: { 'X-IDM-Confirm': 'update-curation' },
+    })
+    if (epoch === dataGeneration && data?.curation) {
+      const target = records.items.find(it => Number(it.id) === Number(patch.item_id))
+      if (target) target.curation = data.curation
+      if (Array.isArray(rankedData.value?.items)) {
+        const rankedTarget = rankedData.value.items.find(it => Number(it.id) === Number(patch.item_id))
+        if (rankedTarget) rankedTarget.curation = data.curation
+      }
+      if (patch.custom_category !== undefined || patch.clear_custom_category || patch.starred !== undefined) {
+        refreshMetabolism()
+      }
+    }
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') {
+      disconnect()
+      connectionMessage.value = t.value.keyError
+    }
+  }
+}
+
 async function loadPendingPairings() {
   if (!connected.value || maintenance.value || pairingsLoading.value) return
   pairingsLoading.value = true; connectionMessage.value = ''
@@ -1301,6 +1333,7 @@ async function runLiveSearchPreview() {
       q: query,
       mode: filterDraft.mode === 'snapshot' ? 'hybrid' : filterDraft.mode,
       limit: 20,
+      include_curation: true,
     }
     if (filterDraft.source) params.source = filterDraft.source
     const { data } = await api.get('/items/search', { params, signal: controller.signal })
@@ -1344,7 +1377,7 @@ async function applyRecordFilters() {
     rankedLoading.value = true
     const epoch = dataGeneration
     try {
-      const params = { q: query, mode: filterDraft.mode, limit: 20 }
+      const params = { q: query, mode: filterDraft.mode, limit: 20, include_curation: true }
       if (filterDraft.source) params.source = filterDraft.source
       const { data } = await api.get('/items/search', { params })
       if (epoch === dataGeneration) rankedData.value = rankedSearchResults(data)
@@ -1372,7 +1405,7 @@ async function clearRecordFilters() {
 }
 
 function buildItemsParams(append) {
-  const params = { pagination: 'cursor', page_size: 50, include_attention: true, include_nutrition: true }
+  const params = { pagination: 'cursor', page_size: 50, include_attention: true, include_nutrition: true, include_curation: true }
   if (append) params.cursor = records.nextCursor
   if (activeFilters.q) params.q = activeFilters.q
   if (activeFilters.source) params.source = activeFilters.source

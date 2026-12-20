@@ -551,6 +551,7 @@
                         <option value="analysis">{{ t.exportViews.analysis }}</option>
                         <option value="raw">{{ t.exportViews.raw }}</option>
                         <option value="training">{{ t.exportViews.training }}</option>
+                        <option value="curated">{{ t.exportViews.curated }}</option>
                       </select>
                     </div>
                     <div class="field-block">
