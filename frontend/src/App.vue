@@ -160,12 +160,28 @@
               <p class="interface-hint">{{ t.backupHint }}</p>
               <p class="interface-hint">{{ t.deletionHint }}</p>
               <div class="setting-item compact-bottom">
+                <div class="dual-row">
+                  <div class="setting-item compact-bottom">
+                    <label for="backup-scope">{{ t.backupScopeLabel }}</label>
+                    <select id="backup-scope" v-model="backupOptions.scope" :disabled="maintenance" data-testid="backup-scope">
+                      <option value="all">{{ t.backupScopeAll }}</option>
+                      <option value="window">{{ t.backupScopeWindow.replace('{n}', analysisOptions.days) }}</option>
+                    </select>
+                  </div>
+                  <div class="setting-item compact-bottom">
+                    <label for="restore-mode">{{ t.restoreModeLabel }}</label>
+                    <select id="restore-mode" v-model="backupOptions.restoreMode" :disabled="maintenance" data-testid="restore-mode">
+                      <option value="replace">{{ t.restoreModeReplace }}</option>
+                      <option value="merge">{{ t.restoreModeMerge }}</option>
+                    </select>
+                  </div>
+                </div>
                 <div class="btn-row">
                   <button class="interface-btn" @click="fetchRecords()" :disabled="maintenance || recordsLoading" data-testid="refresh-records">{{ recordsLoading ? t.loading : t.refresh }}</button>
                   <button class="interface-btn" @click="downloadBackup" :disabled="maintenance" data-testid="backup">{{ t.backup }}</button>
                 </div>
                 <label for="restore-file">{{ t.restoreFile }}</label><input id="restore-file" type="file" accept=".json,application/json" @change="selectBackup" :disabled="maintenance" data-testid="restore-file">
-                <button class="interface-btn" @click="restoreBackup" :disabled="maintenance || !restoreFile" data-testid="restore">{{ t.restore }}</button>
+                <button class="interface-btn" @click="restoreBackup" :disabled="maintenance || !restoreFile" data-testid="restore">{{ backupOptions.restoreMode === 'merge' ? t.restoreMergeBtn : t.restore }}</button>
                 <label for="delete-record-id">{{ t.chooseRecord }}</label>
                 <select id="delete-record-id" v-model="deleteRecordId" :disabled="maintenance" data-testid="delete-record-id">
                   <option value="">{{ t.chooseRecord }}</option><option v-for="item in records.items" :key="item.id" :value="String(item.id)">{{ item.id }} · {{ item.title || t.untitled }}</option>
@@ -317,11 +333,13 @@ const copy = {
     dataManagement: '数据筛选与生命周期', searchLabel: '服务端记录检索', searchPlaceholder: '搜索标题 / URL / 正文摘要…',
     sourceFilterLabel: '来源筛选', allSources: '全部来源', filterBtn: '应用筛选', resetFilterBtn: '重置筛选',
     activeFilterBadge: '当前记录筛选', filteredPages: '条匹配页面记录', filteredShort: '筛选视图',
-    backup: '下载页面记录备份', restoreFile: '选择备份文件', restore: '替换恢复', deleteAll: '删除全部已保存记录', deleteRecord: '删除此记录',
-    backupHint: '备份是含网页内容的明文 JSON，最多 10,000 条 / 20 MiB。请保存在可信位置；备份不包含密钥、扩展队列或分析缓存。恢复会替换当前记录并重建向量。',
+    backup: '下载页面记录备份', restoreFile: '选择备份文件', restore: '替换恢复', restoreMergeBtn: '增量合并恢复', deleteAll: '删除全部已保存记录', deleteRecord: '删除此记录',
+    backupScopeLabel: '备份范围', backupScopeAll: '全量记录', backupScopeWindow: '近 {n} 天窗口',
+    restoreModeLabel: '恢复策略', restoreModeReplace: '全库替换', restoreModeMerge: '增量合并',
+    backupHint: '备份是含网页内容的明文 JSON，单次最多 10,000 条 / 20 MiB（超量库可切换窗口备份）。备份不含密钥、扩展队列或分析缓存；支持全库替换或增量合并恢复。',
     deletionHint: '删除或恢复前，请先暂停扩展并清空其待同步队列，避免旧内容重新入库。分析缓存会一并清除；已下载备份需自行删除。',
-    confirmDelete: '删除全部已保存页面记录和分析缓存？此操作不可撤销，请先按需下载备份。', confirmRecord: '删除此页面记录及全部分析缓存？', confirmRestore: '用所选备份替换当前全部页面记录？请先按需备份现有数据。',
-    backupDone: '备份下载已发起。请检查浏览器下载结果并妥善保管。', deleteDone: '删除完成，分析缓存已清除。', restoreDone: '恢复完成，分析缓存已清除。',
+    confirmDelete: '删除全部已保存页面记录和分析缓存？此操作不可撤销，请先按需下载备份。', confirmRecord: '删除此页面记录及全部分析缓存？', confirmRestore: '用所选备份替换当前全部页面记录？请先按需备份现有数据。', confirmMergeRestore: '将所选备份增量合并至当前记录库（自动跳过重复页面）？',
+    backupDone: '备份下载已发起。请检查浏览器下载结果并妥善保管。', deleteDone: '删除完成，分析缓存已清除。', restoreDone: '恢复完成，分析缓存已清除。', restoreMergeDone: '增量合并完成：新增 {restored} 条，跳过重复 {duplicates} 条。',
     failedOperation: '操作结果未确认，请检查服务、备份文件并刷新核对数据；不要连续重复提交。', keyError: '连接失败：请使用有效的管理密钥，并检查本机接口和来源配置。', largeBackup: '备份文件超过 20 MiB。',
     subtitle: '本地页面记录与实验性文本统计', dark: '深色', light: '浅色',
     records: '已保存记录 · 全部', refresh: '刷新记录', viewRecords: '查看记录', savedPages: '条已保存页面记录',
@@ -357,11 +375,13 @@ const copy = {
     dataManagement: 'Record Filter & Lifecycle', searchLabel: 'Server-side Search', searchPlaceholder: 'Search title / URL / text…',
     sourceFilterLabel: 'Source Filter', allSources: 'All sources', filterBtn: 'Apply Filter', resetFilterBtn: 'Reset',
     activeFilterBadge: 'Active Filter', filteredPages: 'matching page records', filteredShort: 'Filtered',
-    backup: 'Download page-record backup', restoreFile: 'Select backup', restore: 'Replace from backup', deleteAll: 'Delete all saved records', deleteRecord: 'Delete this record',
-    backupHint: 'Backups are plaintext JSON containing page content, up to 10,000 records / 20 MiB. Keep them private. Keys, extension queues and analysis caches are excluded. Restore replaces records and rebuilds vectors.',
+    backup: 'Download page-record backup', restoreFile: 'Select backup', restore: 'Replace from backup', restoreMergeBtn: 'Merge from backup', deleteAll: 'Delete all saved records', deleteRecord: 'Delete this record',
+    backupScopeLabel: 'Backup Scope', backupScopeAll: 'All Records', backupScopeWindow: 'Last {n}d Window',
+    restoreModeLabel: 'Restore Mode', restoreModeReplace: 'Replace All', restoreModeMerge: 'Merge New',
+    backupHint: 'Backups are plaintext JSON containing page content, up to 10,000 records / 20 MiB per archive (use windowed backup for larger libraries). Keys, queues and caches are excluded.',
     deletionHint: 'Pause the extension and clear its pending queue before deleting or restoring, to prevent old content being uploaded again. Analysis caches are cleared; downloaded backups must be deleted separately.',
-    confirmDelete: 'Delete all saved records and analysis caches? This cannot be undone. Download a backup first if needed.', confirmRecord: 'Delete this page record and all analysis caches?', confirmRestore: 'Replace all current page records with this backup? Back up current data first if needed.',
-    backupDone: 'Backup download started. Check the browser download and store it safely.', deleteDone: 'Deletion complete; analysis caches cleared.', restoreDone: 'Restore complete; analysis caches cleared.',
+    confirmDelete: 'Delete all saved records and analysis caches? This cannot be undone. Download a backup first if needed.', confirmRecord: 'Delete this page record and all analysis caches?', confirmRestore: 'Replace all current page records with this backup? Back up current data first if needed.', confirmMergeRestore: 'Merge new page records from this backup into the current library?',
+    backupDone: 'Backup download started. Check the browser download and store it safely.', deleteDone: 'Deletion complete; analysis caches cleared.', restoreDone: 'Restore complete; analysis caches cleared.', restoreMergeDone: 'Merge complete: {restored} added, {duplicates} skipped.',
     failedOperation: 'Operation not confirmed. Check the service and backup, then refresh to verify the data before retrying.', keyError: 'Connection failed. Use a valid admin key and check the local API and origin configuration.', largeBackup: 'Backup exceeds 20 MiB.',
     subtitle: 'Local page records and experimental text statistics', dark: 'Dark', light: 'Light',
     records: 'Saved records · All', refresh: 'Refresh records', viewRecords: 'View records', savedPages: 'saved page records',
@@ -414,6 +434,7 @@ const connected = ref(false), pairing = ref(false), keyDraft = ref(''), connecti
 const maintenance = ref(false), maintenanceMessage = ref(''), restoreFile = ref(null), importFile = ref(null)
 const analysisOptions = reactive({ days: 7, timezone: 'utc', cacheMode: 'force' })
 const exportOptions = reactive({ view: 'analysis', fmt: 'csv' })
+const backupOptions = reactive({ scope: 'all', restoreMode: 'replace' })
 const filterDraft = reactive({ q: '', source: '' })
 const activeFilters = reactive({ q: '', source: '' })
 const hasActiveFilters = computed(() => Boolean(activeFilters.q || activeFilters.source))
@@ -546,7 +567,11 @@ async function dataAction(task, successMessage, { clearView = true } = {}) {
 }
 async function downloadBackup() {
   await dataAction(async () => {
-    const { data } = await api.get('/data/backup', { responseType: 'blob' })
+    const now = Date.now()
+    const params = backupOptions.scope === 'window'
+      ? { from_ts: Math.max(0, now - analysisOptions.days * 86400000), to_ts: now }
+      : undefined
+    const { data } = await api.get('/data/backup', { params, responseType: 'blob' })
     triggerBrowserDownload(data, 'idm-pages-backup.json')
   }, t.value.backupDone)
 }
@@ -575,9 +600,22 @@ async function downloadExport() {
   }, t.value.exportDone, { clearView: false })
 }
 async function restoreBackup() {
-  if (!restoreFile.value || !window.confirm(t.value.confirmRestore)) return
+  const isMerge = backupOptions.restoreMode === 'merge'
+  if (!restoreFile.value || !window.confirm(isMerge ? t.value.confirmMergeRestore : t.value.confirmRestore)) return
   const file = restoreFile.value
-  await dataAction(() => api.post('/data/restore', file, { headers: { 'X-IDM-Confirm': 'replace-records' } }), t.value.restoreDone)
+  if (!isMerge) {
+    await dataAction(() => api.post('/data/restore', file, { headers: { 'X-IDM-Confirm': 'replace-records' } }), t.value.restoreDone)
+    return
+  }
+  await dataAction(async () => {
+    const { data } = await api.post('/data/restore', file, {
+      params: { mode: 'merge' },
+      headers: { 'X-IDM-Confirm': 'merge-records' },
+    })
+    return t.value.restoreMergeDone
+      .replace('{restored}', Number(data?.restored ?? 0))
+      .replace('{duplicates}', Number(data?.duplicates ?? 0))
+  }, '')
 }
 async function deleteAll() {
   if (window.confirm(t.value.confirmDelete)) await dataAction(() => api.delete('/data', { headers: { 'X-IDM-Confirm': 'delete-all' } }), t.value.deleteDone)
