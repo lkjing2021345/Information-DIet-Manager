@@ -14,7 +14,7 @@ from typing import Optional
 from fastapi.responses import Response
 
 _ASSET_PATH_RE = re.compile(r"^/assets/[A-Za-z0-9_.-]{1,128}\Z")
-_ROOT_FILES = frozenset({"/", "/index.html", "/vite.svg", "/favicon.ico"})
+_ROOT_FILES = frozenset({"/", "/index.html", "/vite.svg", "/favicon.svg", "/favicon.ico"})
 _CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",

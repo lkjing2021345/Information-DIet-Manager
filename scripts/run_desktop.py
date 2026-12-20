@@ -152,6 +152,8 @@ def create_windows_desktop_shortcut() -> bool:
     ps_exe = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     if not ps_exe.is_file():
         return False
+    icon_file = PROJECT_ROOT / "assets" / "idm-app.ico"
+    icon_loc = f"{icon_file},0" if icon_file.is_file() else "shell32.dll,277"
     ps_script = (
         "$ErrorActionPreference = 'Stop'\n"
         "$ws = New-Object -ComObject WScript.Shell\n"
@@ -161,7 +163,7 @@ def create_windows_desktop_shortcut() -> bool:
         "$sc.TargetPath = $env:IDM_TARGET_BAT\n"
         "$sc.WorkingDirectory = $env:IDM_WORK_DIR\n"
         "$sc.Description = 'Information Diet Manager - 像管理日常饮食一样管理每天摄入的信息'\n"
-        "$sc.IconLocation = 'shell32.dll,277'\n"
+        "$sc.IconLocation = $env:IDM_ICON_LOC\n"
         "$sc.Save()\n"
     )
     import base64
@@ -170,7 +172,12 @@ def create_windows_desktop_shortcut() -> bool:
     res = subprocess.run(
         [str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
         capture_output=True,
-        env={**os.environ, "IDM_TARGET_BAT": str(launcher), "IDM_WORK_DIR": str(PROJECT_ROOT)},
+        env={
+            **os.environ,
+            "IDM_TARGET_BAT": str(launcher),
+            "IDM_WORK_DIR": str(PROJECT_ROOT),
+            "IDM_ICON_LOC": icon_loc,
+        },
         creationflags=subprocess.CREATE_NO_WINDOW,
         timeout=15,
     )
@@ -539,7 +546,30 @@ def _run_windows_tray_loop(port: int, server) -> None:
     user32.RegisterClassExW(ctypes.byref(wc))
 
     hwnd = user32.CreateWindowExW(0, class_name, "IDM Desktop Host", 0, 0, 0, 0, 0, None, None, hinst, None)
-    hicon = user32.LoadIconW(None, ctypes.cast(IDI_INFORMATION, wintypes.LPCWSTR))
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x0010
+    LR_DEFAULTSIZE = 0x0040
+    user32.LoadImageW.argtypes = [
+        wintypes.HINSTANCE,
+        wintypes.LPCWSTR,
+        wintypes.UINT,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    custom_ico = PROJECT_ROOT / "assets" / "idm-app.ico"
+    loaded_custom_icon = None
+    if custom_ico.is_file():
+        loaded_custom_icon = user32.LoadImageW(
+            None,
+            str(custom_ico),
+            IMAGE_ICON,
+            0,
+            0,
+            LR_LOADFROMFILE | LR_DEFAULTSIZE,
+        )
+    hicon = loaded_custom_icon or user32.LoadIconW(None, ctypes.cast(IDI_INFORMATION, wintypes.LPCWSTR))
 
     from src.hyh.static_ui import demo_mode_enabled
 
@@ -563,6 +593,8 @@ def _run_windows_tray_loop(port: int, server) -> None:
     finally:
         user32.KillTimer(hwnd, TIMER_PAIRING)
         shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
+        if loaded_custom_icon:
+            user32.DestroyIcon(loaded_custom_icon)
 
 
 def main() -> int:
