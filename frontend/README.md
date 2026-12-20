@@ -12,7 +12,7 @@ src/
 ├── components/
 │   ├── AmbientParticleField.vue             # 60fps 数据驱动生物节律极光与景深微粒流（失焦/省电自动休眠）
 │   ├── CognitiveMetabolismStudio.vue        # 认知代谢同心三环、24H 昼夜节律光谱、饮食处方船坞与历史遗珠胶囊
-│   ├── MindfulBreathingOverlay.vue          # 60 秒正念呼吸降噪舱（4s 吸气 · 2s 屏息 · 6s 呼气光学花瓣引导）
+│   ├── DietNarrativeReceipt.vue             # 动态信息饮食回执、4 栏可点击行动磁贴与本地分享签导出
 │   ├── SpotlightModal.vue                   # Ctrl+K / ⌘K 全局光学检索（快照/RRF 混合/256d 向量/BM25）与快捷指令中心
 │   ├── PreferencesModal.vue                 # 四栏偏好设置（连接与 PKCE 握手 · 外观光学 · 引擎遥测 · 数据保险箱）
 │   └── RecordsDrawer.vue                    # 右侧阅读足迹滑出抽屉（焦点约束、阅读时长/完读率徽章与快照游标分页）

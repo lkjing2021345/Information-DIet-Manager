@@ -1,5 +1,15 @@
 # Project workflow
 
+## Founding Principle (项目根基与最高初心)
+
+> **"Manage the information you take in every day just like you manage your diet."**
+> **（像管理日常饮食一样管理你每天摄入的信息。）**
+
+- **Never drift from this core identity**: Information Diet Manager is an **information nutrition & digestion manager** for everyday life — NEVER turn it into a preachy study/work productivity-policing tool ("学习/效率监工软件"), a manual note-taking clone, or a rigid domain-blocking jail.
+- **Judge intake by nutritional quality & digestion rhythm, never utilitarian topic bias**: Savouring a film essay, hobby guide, cultural story, or deep article is nourishing whole-food intake; rapid-bouncing through `<15s` algorithmic slop or rage-bait is ultra-processed empty calories / high-sodium intake regardless of category. Respect leisure, curiosity, and balanced appetite in every feature, metric, and line of copy.
+
+## Engineering & Verification Rules
+
 - Target: an open-source app that each user runs locally; prioritize Windows + Chrome and trustworthy statistics. Mark unvalidated analysis as experimental.
 - Maintain the Spatial Liquid Glass frontend architecture: modular Vue components, specular frosted-glass surfaces, data-reactive ambient particle field, asymmetric Bento layout, Spotlight command palette (`Ctrl+K` / `⌘K`), segmented preferences modal, and right-side sliding detail drawer. Preserve truthful experimental labels, progressive disclosure of statistical provenance, and strict missing-data semantics (never invent metrics or bridge null gaps).
 - After completing a coherent round of changes, run the relevant checks, inspect the staged diff, commit the intended changes, and push to this repository's `origin`. This is the owner's standing workflow request; follow any later instruction to defer a commit or push.
