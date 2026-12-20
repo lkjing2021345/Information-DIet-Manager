@@ -1,6 +1,55 @@
 <template>
+  <!-- Cold-Start First-Day Onboarding Strip (shown only when unlocked & before snapshot is ready) -->
   <section
-    v-if="isReady"
+    v-if="!isReady && showOnboarding"
+    class="diet-receipt onboarding-strip liquid-glass spotlight-card"
+    data-testid="cold-start-onboarding"
+    @mousemove="onPointerMove"
+  >
+    <div class="onboarding-body">
+      <div class="onboarding-main">
+        <div class="onboarding-head">
+          <span class="archetype-badge" :class="hasEnoughForSnapshot ? 'tone-emerald' : 'tone-cyan'">
+            <span class="archetype-dot"></span>
+            <span>{{ onboardingBadge }}</span>
+          </span>
+          <div v-if="!hasEnoughForSnapshot" class="seed-capsules" aria-hidden="true">
+            <span
+              v-for="idx in minimumRequired"
+              :key="idx"
+              class="seed-cap"
+              :class="{ filled: idx <= clampedProgressCount }"
+            ></span>
+          </div>
+        </div>
+        <p class="onboarding-copy">{{ onboardingCopy }}</p>
+      </div>
+
+      <div class="onboarding-actions">
+        <button
+          v-if="hasEnoughForSnapshot"
+          type="button"
+          class="receipt-tool-btn primary-cta-pill"
+          :disabled="analysis?.status === 'loading'"
+          data-testid="onboarding-generate-btn"
+          @click="$emit('request-analysis')"
+        >
+          <span>{{ lang === 'zh' ? '立即点亮饮食图谱 ↗' : 'Generate Diet Snapshot ↗' }}</span>
+        </button>
+        <button
+          v-if="Number(recordsTotal) > 0"
+          type="button"
+          class="receipt-tool-btn"
+          @click="$emit('open-drawer-lens', { lens: 'all', itemId: null })"
+        >
+          <span>{{ lang === 'zh' ? `查看已收录 (${recordsTotal})` : `View Archive (${recordsTotal})` }}</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section
+    v-else-if="isReady"
     class="diet-receipt liquid-glass spotlight-card"
     data-testid="diet-narrative-receipt"
     @mousemove="onPointerMove"
@@ -187,10 +236,13 @@
 
 <script setup>
 import { ref, computed, onUnmounted } from 'vue'
-import { formatDwellDuration } from '../dashboard-data.js'
+import { formatDwellDuration, classifyDigestionTier } from '../dashboard-data.js'
 import { resolveStarCategory } from '../cyber-charts.js'
 
 const props = defineProps({
+  connected: { type: Boolean, default: false },
+  recordsTotal: { type: Number, default: null },
+  demoMode: { type: Boolean, default: false },
   analysis: { type: Object, required: true },
   metabolism: { type: Object, default: null },
   recordsItems: { type: Array, default: () => [] },
@@ -206,7 +258,7 @@ const props = defineProps({
   t: { type: Object, required: true },
 })
 
-defineEmits(['select-category', 'open-drawer-lens', 'spotlight-bridges'])
+defineEmits(['select-category', 'open-drawer-lens', 'spotlight-bridges', 'request-analysis'])
 
 const justCopied = ref(false)
 const justExportedPng = ref(false)
@@ -226,6 +278,42 @@ function onPointerMove(event) {
 }
 
 const isReady = computed(() => props.analysis?.status === 'ready')
+const minimumRequired = computed(() => Math.max(5, Number(props.analysis?.minimumRecords || 5)))
+const showOnboarding = computed(() => (
+  Boolean(props.connected)
+  && props.recordsTotal !== null
+  && props.analysis?.status !== 'loading'
+))
+const clampedProgressCount = computed(() => (
+  Math.max(0, Math.min(minimumRequired.value, Number(props.recordsTotal || 0)))
+))
+const hasEnoughForSnapshot = computed(() => Number(props.recordsTotal || 0) >= minimumRequired.value)
+const onboardingBadge = computed(() => {
+  const n = Number(props.recordsTotal || 0)
+  if (hasEnoughForSnapshot.value) {
+    return props.lang === 'zh' ? `食材已就绪 · 共 ${n} 篇` : `Ready · ${n} pages`
+  }
+  return props.lang === 'zh'
+    ? `首日食谱建档 · ${n} / ${minimumRequired.value} 篇`
+    : `Archive Warm-up · ${n} / ${minimumRequired.value}`
+})
+const onboardingCopy = computed(() => {
+  const n = Number(props.recordsTotal || 0)
+  const rem = Math.max(1, minimumRequired.value - n)
+  if (hasEnoughForSnapshot.value) {
+    return props.lang === 'zh'
+      ? `本地归档已满足统计门槛，点击右侧按钮即可生成近 ${props.windowDays} 天饮食配比、256 维星图与简报回执。`
+      : `Your archive has enough pages to compute ${props.windowDays}-day topic balance, 256-d constellation, and diet receipt.`
+  }
+  if (n === 0) {
+    return props.lang === 'zh'
+      ? '挂上 Chrome 随身信息饮食表扩展并开启后，正常阅读文章或观看视频（搜索页与纯流首页会自动免录），满 5 篇即可点亮完整饮食图谱。'
+      : 'Enable the Chrome extension and read articles or watch videos naturally (search & feed lobbies are skipped). Collect 5 pages to unlock full charts.'
+  }
+  return props.lang === 'zh'
+    ? `已净菜收录 ${n} 篇内容，再正常浏览 ${rem} 篇图文或视频即可达到 5 篇统计门槛，点亮完整信息饮食回执与星图。`
+    : `${n} clean pages archived — browse ${rem} more articles or videos to reach the 5-page threshold for full charts.`
+})
 
 const processedCount = computed(() => (
   Number(props.analysis?.window?.processed_count || props.analysis?.coverage?.record_count || 0)
@@ -246,13 +334,6 @@ const scopedStars = computed(() => {
   return nodes.filter(s => resolveStarCategory(s) === props.activeCategory)
 })
 
-function classifyDigestionTier(ms, sc) {
-  if (ms >= 120000 && sc >= 70) return 'deep'
-  if (ms > 0 && ms < 20000 && sc < 40) return 'skim'
-  if (ms >= 30000 && sc >= 15 && sc < 70) return 'continue'
-  return 'steady'
-}
-
 // Aligns 1:1 with RecordsDrawer digestionTier when global so opened drawer tab count matches;
 // scopes cleanly to constellation category stars when a specific topic is selected.
 const digestionStats = computed(() => {
@@ -267,7 +348,7 @@ const digestionStats = computed(() => {
       const ms = Math.max(0, Number(item?.attention?.total_dwell_ms || 0))
       const sc = Number(item?.attention?.max_scroll_pct || 0)
       totalMs += ms
-      const tier = classifyDigestionTier(ms, sc)
+      const tier = classifyDigestionTier({ url: item?.url || '', dwellMs: ms, scrollPct: sc })
       if (tier === 'deep') {
         deepCount++
       } else if (tier === 'continue') {
@@ -301,7 +382,7 @@ const digestionStats = computed(() => {
     const ms = Math.max(0, Number(s?.dwell_ms || 0))
     const sc = Number(s?.scroll_pct || 0)
     totalMs += ms
-    const tier = classifyDigestionTier(ms, sc)
+    const tier = classifyDigestionTier({ url: s?.url || '', dwellMs: ms, scrollPct: sc })
     if (tier === 'deep') {
       deepCount++
     } else if (tier === 'continue') {
@@ -928,6 +1009,64 @@ function exportShareCardPng() {
   font-size: 0.7rem;
   font-weight: 580;
   color: #f59e0b;
+}
+
+.onboarding-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.onboarding-main {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.onboarding-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.seed-capsules {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.seed-cap {
+  width: 16px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--hairline-strong);
+  transition: background 0.25s ease, box-shadow 0.25s ease;
+}
+.seed-cap.filled {
+  background: var(--primary-color);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--primary-color) 55%, transparent);
+}
+.onboarding-copy {
+  margin: 0;
+  font-size: 0.81rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.onboarding-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.primary-cta-pill {
+  background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+  border-color: color-mix(in srgb, var(--primary-color) 52%, transparent);
+  color: var(--text-primary);
+  font-weight: 640;
+}
+.primary-cta-pill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary-color) 28%, transparent);
 }
 
 @media (max-width: 1080px) {

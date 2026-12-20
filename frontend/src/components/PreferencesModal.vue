@@ -364,6 +364,152 @@
                   </ul>
                   <p v-if="summaryError" class="callout-banner" role="status">{{ summaryError }}</p>
                 </div>
+
+                <!-- Optional Sidecar AI Nutritionist -->
+                <div v-if="nutritionDraft" class="pane-section separated" data-testid="llm-nutrition-panel">
+                  <div class="group-header">
+                    <h4>{{ t.llmSectionTitle }}</h4>
+                    <span v-if="nutritionConfig && nutritionConfig.analyzed_count > 0" class="micro-pill accent-micro-pill">
+                      {{ t.llmAnalyzedBadge.replace('{n}', nutritionConfig.analyzed_count) }}
+                    </span>
+                  </div>
+                  <p class="hint-copy">{{ t.llmSectionHint }}</p>
+
+                  <div class="llm-mode-tabs" role="radiogroup" data-testid="llm-provider-switch">
+                    <button
+                      type="button"
+                      class="llm-mode-tab"
+                      :class="{ active: nutritionDraft.provider === 'disabled' }"
+                      @click="selectLlmProvider('disabled')"
+                    >{{ t.llmModeOff }}</button>
+                    <button
+                      type="button"
+                      class="llm-mode-tab"
+                      :class="{ active: nutritionDraft.provider === 'ollama' }"
+                      @click="selectLlmProvider('ollama')"
+                    >{{ t.llmModeOllama }}</button>
+                    <button
+                      type="button"
+                      class="llm-mode-tab"
+                      :class="{ active: nutritionDraft.provider === 'openai_compatible' }"
+                      @click="selectLlmProvider('openai_compatible')"
+                    >{{ t.llmModeCustom }}</button>
+                  </div>
+
+                  <template v-if="nutritionDraft.provider === 'ollama'">
+                    <div class="grid-2">
+                      <div class="field-block">
+                        <label for="llm-ollama-url">{{ t.llmBaseUrl }}</label>
+                        <input
+                          id="llm-ollama-url"
+                          class="glass-input"
+                          v-model="nutritionDraft.baseUrl"
+                          type="url"
+                          placeholder="http://127.0.0.1:11434"
+                          data-testid="llm-base-url"
+                        />
+                      </div>
+                      <div class="field-block">
+                        <label for="llm-ollama-model">{{ t.llmModelName }}</label>
+                        <input
+                          id="llm-ollama-model"
+                          class="glass-input"
+                          v-model="nutritionDraft.model"
+                          list="ollama-models-datalist"
+                          placeholder="qwen2.5:3b"
+                          data-testid="llm-model"
+                        />
+                        <datalist id="ollama-models-datalist">
+                          <option v-for="m in (nutritionConfig?.ollama_models || [])" :key="m" :value="m"></option>
+                        </datalist>
+                      </div>
+                    </div>
+                    <p v-if="nutritionConfig?.ollama_detected === true" class="status-micro ok-micro">
+                      {{ t.llmOllamaDetected.replace('{models}', (nutritionConfig.ollama_models || []).slice(0, 4).join(', ') || nutritionDraft.model) }}
+                    </p>
+                    <p v-else-if="nutritionConfig?.ollama_detected === false" class="status-micro warn-micro">
+                      {{ t.llmOllamaOffline }}
+                    </p>
+                  </template>
+
+                  <template v-else-if="nutritionDraft.provider === 'openai_compatible'">
+                    <div class="mini-pills preset-pills">
+                      <button
+                        v-for="p in llmPresets"
+                        :key="p.id"
+                        type="button"
+                        class="micro-pill clickable-preset"
+                        @click="applyPreset(p)"
+                      >{{ p.label }}</button>
+                    </div>
+                    <div class="grid-2">
+                      <div class="field-block">
+                        <label for="llm-custom-url">{{ t.llmBaseUrl }}</label>
+                        <input
+                          id="llm-custom-url"
+                          class="glass-input"
+                          v-model="nutritionDraft.baseUrl"
+                          type="url"
+                          placeholder="https://api.deepseek.com/v1"
+                          data-testid="llm-base-url"
+                        />
+                      </div>
+                      <div class="field-block">
+                        <label for="llm-custom-model">{{ t.llmModelName }}</label>
+                        <input
+                          id="llm-custom-model"
+                          class="glass-input"
+                          v-model="nutritionDraft.model"
+                          placeholder="deepseek-chat"
+                          data-testid="llm-model"
+                        />
+                      </div>
+                    </div>
+                    <div class="field-block">
+                      <label for="llm-api-key">{{ t.llmApiKey }}</label>
+                      <input
+                        id="llm-api-key"
+                        class="glass-input"
+                        v-model="nutritionDraft.apiKey"
+                        type="password"
+                        autocomplete="off"
+                        :placeholder="nutritionConfig?.has_api_key ? t.llmApiKeySavedPlaceholder.replace('{mask}', nutritionConfig.api_key_masked || '••••') : t.llmApiKeyPlaceholder"
+                        data-testid="llm-api-key"
+                      />
+                    </div>
+                    <label class="consent-check-row">
+                      <input type="checkbox" v-model="nutritionDraft.allowRemoteApi" data-testid="llm-remote-consent" />
+                      <span>{{ t.llmRemoteConsent }}</span>
+                    </label>
+                  </template>
+
+                  <div class="btn-row">
+                    <button
+                      type="button"
+                      class="glass-pill-btn primary-btn"
+                      :disabled="maintenance || nutritionSaving"
+                      @click="$emit('save-nutrition-config')"
+                      data-testid="save-llm-config"
+                    >{{ nutritionSaving ? t.loading : t.llmSaveBtn }}</button>
+                    <button
+                      v-if="nutritionDraft.provider === 'ollama'"
+                      type="button"
+                      class="glass-pill-btn"
+                      :disabled="maintenance || nutritionSaving"
+                      @click="$emit('probe-ollama')"
+                      data-testid="probe-ollama"
+                    >{{ t.llmProbeBtn }}</button>
+                    <button
+                      v-if="nutritionConfig?.enabled"
+                      type="button"
+                      class="glass-pill-btn"
+                      :disabled="maintenance || nutritionBatchLoading"
+                      @click="$emit('run-batch-nutrition')"
+                      data-testid="batch-nutrition"
+                    >{{ nutritionBatchLoading ? t.running : t.llmBatchBtn }}</button>
+                  </div>
+                  <p v-if="nutritionMessage" class="callout-banner" role="status" data-testid="llm-status-msg">{{ nutritionMessage }}</p>
+                </div>
               </template>
             </section>
 
@@ -559,6 +705,20 @@ const props = defineProps({
   hasRestoreFile: { type: Boolean, default: false },
   items: { type: Array, default: () => [] },
   deleteRecordId: { type: String, default: '' },
+  nutritionConfig: { type: Object, default: null },
+  nutritionDraft: {
+    type: Object,
+    default: () => ({
+      provider: 'disabled',
+      baseUrl: 'http://127.0.0.1:11434',
+      model: 'qwen2.5:3b',
+      apiKey: '',
+      allowRemoteApi: false,
+    }),
+  },
+  nutritionSaving: { type: Boolean, default: false },
+  nutritionBatchLoading: { type: Boolean, default: false },
+  nutritionMessage: { type: String, default: '' },
 })
 
 defineEmits([
@@ -577,6 +737,9 @@ defineEmits([
   'load-history',
   'check-inference',
   'reindex-embeddings',
+  'save-nutrition-config',
+  'probe-ollama',
+  'run-batch-nutrition',
   'select-import',
   'submit-import',
   'export-download',
@@ -592,6 +755,33 @@ const modalRef = ref(null)
 const accentPresets = ACCENT_PRESETS
 const defaultFont = DEFAULT_FONT
 const formatDwell = ms => formatDwellDuration(ms)
+
+const llmPresets = [
+  { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat', remote: true },
+  { id: 'qwen', label: '通义千问 Qwen', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', remote: true },
+  { id: 'silicon', label: 'SiliconFlow', url: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct', remote: true },
+  { id: 'lmstudio', label: 'LM Studio (127.0.0.1)', url: 'http://127.0.0.1:1234/v1', model: 'local-model', remote: false },
+]
+
+function selectLlmProvider(provider) {
+  if (!props.nutritionDraft) return
+  props.nutritionDraft.provider = provider
+  if (provider === 'ollama' && (!props.nutritionDraft.baseUrl || props.nutritionDraft.baseUrl.includes('api.'))) {
+    props.nutritionDraft.baseUrl = 'http://127.0.0.1:11434'
+    props.nutritionDraft.model = props.nutritionConfig?.ollama_models?.[0] || 'qwen2.5:3b'
+  } else if (provider === 'openai_compatible' && props.nutritionDraft.baseUrl === 'http://127.0.0.1:11434') {
+    props.nutritionDraft.baseUrl = 'https://api.deepseek.com/v1'
+    props.nutritionDraft.model = 'deepseek-chat'
+    props.nutritionDraft.allowRemoteApi = true
+  }
+}
+
+function applyPreset(preset) {
+  if (!props.nutritionDraft) return
+  props.nutritionDraft.baseUrl = preset.url
+  props.nutritionDraft.model = preset.model
+  props.nutritionDraft.allowRemoteApi = preset.remote
+}
 
 const isPresetColor = computed(() => (
   accentPresets.some(p => p.hex.toLowerCase() === String(props.settings.themeColor || '').toLowerCase())
@@ -990,6 +1180,69 @@ watch(
 .file-input {
   padding: 6px 8px;
   font-size: 0.78rem;
+}
+
+.llm-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--input-bg);
+  border: 1px solid var(--hairline);
+}
+.llm-mode-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+.llm-mode-tab.active {
+  background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+  border-color: color-mix(in srgb, var(--primary-color) 48%, transparent);
+  color: var(--text-primary);
+  font-weight: 640;
+}
+.preset-pills {
+  margin-top: 2px;
+}
+.clickable-preset {
+  cursor: pointer;
+  border: 1px solid var(--hairline-strong);
+  transition: border-color 0.16s ease, color 0.16s ease;
+}
+.clickable-preset:hover {
+  border-color: var(--primary-color);
+  color: var(--text-primary);
+}
+.consent-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.consent-check-row input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--primary-color);
+}
+.accent-micro-pill {
+  border-color: color-mix(in srgb, var(--primary-color) 42%, transparent);
+  color: var(--primary-color);
+}
+.ok-micro {
+  color: #10b981;
+}
+.warn-micro {
+  color: #f59e0b;
 }
 
 .pref-fade-enter-active,

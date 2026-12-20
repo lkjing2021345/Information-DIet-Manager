@@ -385,3 +385,51 @@ export function cognitiveMetabolismSnapshot(payload) {
     serendipity: Array.isArray(payload.serendipity) ? payload.serendipity : [],
   }
 }
+
+const MEDIA_WATCH_RULES = [
+  ['bilibili.com', /^\/(video|bangumi\/play|festival)\/[A-Za-z0-9_-]+/i],
+  ['youtube.com', /^\/(watch|shorts\/[A-Za-z0-9_-]+|live\/[A-Za-z0-9_-]+)/i],
+  ['youtu.be', /^\/[A-Za-z0-9_-]{4,}/i],
+  ['xiaoyuzhoufm.com', /^\/episode\/[A-Za-z0-9_-]+/i],
+  ['podcasts.apple.com', /\/podcast\//i],
+  ['open.spotify.com', /^\/(episode|show)\//i],
+  ['ted.com', /^\/talks\//i],
+  ['vimeo.com', /^\/\d+/],
+  ['twitch.tv', /^\/videos\/\d+/i],
+  ['netflix.com', /^\/watch\//i],
+  ['iqiyi.com', /^\/v_/i],
+  ['v.qq.com', /^\/x\/(cover|page)\//i],
+  ['youku.com', /^\/v_show\//i],
+]
+
+export function isMediaConsumptionUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return false
+  try {
+    const parsed = new URL(rawUrl)
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+    const pathAndQuery = (parsed.pathname || '/') + (parsed.search || '')
+    for (const [domain, re] of MEDIA_WATCH_RULES) {
+      if ((host === domain || host.endsWith('.' + domain)) && re.test(pathAndQuery)) {
+        if (domain === 'youtube.com' && parsed.pathname === '/watch' && !parsed.searchParams.has('v')) return false
+        return true
+      }
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+export function classifyDigestionTier({ url = '', dwellMs = 0, scrollPct = 0 } = {}) {
+  const ms = Math.max(0, Number(dwellMs || 0))
+  const sc = typeof scrollPct === 'number' && Number.isFinite(scrollPct) ? scrollPct : 0
+  if (isMediaConsumptionUrl(url)) {
+    if (ms >= 120_000) return 'deep'
+    if (ms > 0 && ms < 20_000) return 'skim'
+    return 'steady'
+  }
+  if ((ms >= 120_000 && sc >= 70) || (ms >= 300_000 && sc >= 45)) return 'deep'
+  if (ms > 0 && ms < 20_000 && sc < 40) return 'skim'
+  if (ms >= 30_000 && sc >= 15 && sc < 70) return 'continue'
+  return 'steady'
+}
