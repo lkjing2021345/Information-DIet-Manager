@@ -31,6 +31,27 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
+def _enable_windows_high_dpi() -> None:
+    """Enable Per-Monitor V2 High-DPI awareness so Win32 tray menus & dialogs stay crisp on 2K/4K screens."""
+    if os.name != "nt":
+        return
+    try:
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_ssize_t(-4))
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
 def _find_free_port(preferred: int = 8000) -> int:
     if preferred > 0:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -54,6 +75,11 @@ def _ensure_frontend_dist() -> Path:
     if not npm_cmd:
         raise RuntimeError("frontend/dist is missing and npm was not found on PATH; run 'npm --prefix frontend run build' first.")
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    if not (PROJECT_ROOT / "frontend" / "node_modules").is_dir():
+        subprocess.check_call(
+            [npm_cmd, "--prefix", str(PROJECT_ROOT / "frontend"), "ci"],
+            creationflags=flags,
+        )
     subprocess.check_call(
         [npm_cmd, "--prefix", str(PROJECT_ROOT / "frontend"), "run", "build"],
         creationflags=flags,
@@ -124,6 +150,7 @@ def _start_embedded_server(port: int):
         port=port,
         log_level="warning",
         proxy_headers=False,
+        timeout_keep_alive=1,
     )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, name="idm-uvicorn-desktop", daemon=True)
@@ -150,9 +177,11 @@ def _run_headless_self_check(port: int) -> int:
     import secrets
     import tempfile
 
+    _enable_windows_high_dpi()
     with tempfile.TemporaryDirectory(prefix="idm-desktop-check-", ignore_cleanup_errors=True) as temp_dir:
         default_dist = PROJECT_ROOT / "frontend" / "dist" / "index.html"
-        if not os.environ.get("IDM_FRONTEND_DIST", "").strip() and not default_dist.is_file():
+        env_dist = os.environ.get("IDM_FRONTEND_DIST", "").strip()
+        if not env_dist and not default_dist.is_file():
             synth_dist = Path(temp_dir) / "dist"
             synth_dist.mkdir(parents=True, exist_ok=True)
             (synth_dist / "index.html").write_text(
@@ -233,6 +262,28 @@ def _run_headless_self_check(port: int) -> int:
                 assert claimed["status"] == "approved" and len(claimed["collector_token"]) >= 43
                 assert claimed["collector_token"] != admin_token
 
+            # 4. Verify Cognitive Metabolism & Diet Mode pulse synchronization
+            mode_req = urllib.request.Request(
+                f"{origin}/diet/mode",
+                data=json.dumps({"mode": "deep_work"}).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {admin_token}",
+                    "Content-Type": "application/json",
+                    "Origin": origin,
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(mode_req, timeout=5.0) as res:
+                assert json.loads(res.read().decode("utf-8"))["mode"] == "deep_work"
+
+            pulse_req = urllib.request.Request(
+                f"{origin}/diet/pulse",
+                headers={"Authorization": f"Bearer {claimed['collector_token']}"},
+                method="GET",
+            )
+            with urllib.request.urlopen(pulse_req, timeout=5.0) as res:
+                assert json.loads(res.read().decode("utf-8"))["mode"] == "deep_work"
+
             print(json.dumps({"desktop_self_check": "passed", "port": actual_port}))
             return 0
         finally:
@@ -266,6 +317,7 @@ def _run_windows_tray_loop(port: int, server) -> None:
     TPM_NONOTIFY = 0x0080
     TPM_RETURNCMD = 0x0100
     MF_STRING = 0x0000
+    MF_CHECKED = 0x0008
     MF_SEPARATOR = 0x0800
     IDI_INFORMATION = 32516
     MB_YESNO = 0x00000004
@@ -276,6 +328,13 @@ def _run_windows_tray_loop(port: int, server) -> None:
     CMD_OPEN_UI = 1001
     CMD_OPEN_DATA = 1002
     CMD_QUIT = 1003
+    DIET_MENU_ITEMS = [
+        (1010, "balanced", "处方模式：均衡代谢 (Balanced)"),
+        (1011, "deep_work", "处方模式：深度攻坚 (Deep Work)"),
+        (1012, "exploration", "处方模式：漫游探索 (Exploration)"),
+        (1013, "detox", "处方模式：睡前降噪 (Calm Detox)"),
+    ]
+    DIET_CMD_MAP = {cmd_id: mode_key for cmd_id, mode_key, _ in DIET_MENU_ITEMS}
     TIMER_PAIRING = 1
 
     LRESULT = ctypes.c_ssize_t
@@ -344,8 +403,17 @@ def _run_windows_tray_loop(port: int, server) -> None:
         threading.Thread(target=_ask, daemon=True).start()
 
     def show_tray_menu(hwnd: int) -> None:
+        from src.hyh import db
+        from src.hyh.cognitive_metabolism import get_active_diet_mode, set_active_diet_mode
+
+        active_mode = get_active_diet_mode(db.DB_PATH).get("mode", "balanced")
         menu = user32.CreatePopupMenu()
         user32.AppendMenuW(menu, MF_STRING, CMD_OPEN_UI, "打开信息饮食控制台")
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        for cmd_id, mode_key, label in DIET_MENU_ITEMS:
+            flags = MF_STRING | (MF_CHECKED if active_mode == mode_key else 0)
+            user32.AppendMenuW(menu, flags, cmd_id, label)
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, CMD_OPEN_DATA, "打开本地数据目录")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "退出本地常驻服务")
@@ -364,6 +432,8 @@ def _run_windows_tray_loop(port: int, server) -> None:
         user32.DestroyMenu(menu)
         if cmd == CMD_OPEN_UI:
             open_desktop_console(port)
+        elif cmd in DIET_CMD_MAP:
+            set_active_diet_mode(db.DB_PATH, DIET_CMD_MAP[cmd])
         elif cmd == CMD_OPEN_DATA:
             open_data_directory()
         elif cmd == CMD_QUIT:
@@ -439,6 +509,7 @@ def main() -> int:
     if args.headless_check:
         return _run_headless_self_check(0 if args.port == 8000 else args.port)
 
+    _enable_windows_high_dpi()
     _ensure_frontend_dist()
     port = _find_free_port(args.port)
     server, thread = _start_embedded_server(port)

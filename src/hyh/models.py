@@ -113,3 +113,9 @@ class PairingClaimPayload(BaseModel):
 class DesktopExchangePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     bootstrap_code: str = Field(..., min_length=43, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class DietModePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: str = Field(..., pattern=r"^(balanced|deep_work|exploration|detox)$")
+

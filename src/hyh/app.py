@@ -49,6 +49,11 @@ from .ingestion_parsers import (
     _truncate_text,
     _vector_to_blob,
 )
+from .cognitive_metabolism import (
+    compute_cognitive_metabolism,
+    get_active_diet_mode,
+    set_active_diet_mode,
+)
 from .item_pagination import read_cursor_page
 from .local_analysis_pipeline import execute_local_lightweight_pipeline
 from .local_inference import (
@@ -59,6 +64,7 @@ from .local_inference import (
 )
 from .models import (
     DesktopExchangePayload,
+    DietModePayload,
     IngestAck,
     IngestItem,
     IngestRequest,
@@ -1971,6 +1977,33 @@ def exchange_desktop_bootstrap(payload: DesktopExchangePayload, request: Request
     if not GLOBAL_PAIRING.consume_desktop_bootstrap(payload.bootstrap_code, origin=origin):
         raise HTTPException(status_code=403, detail="Bootstrap ticket invalid or expired")
     return {"admin_token": request.app.state.security.admin_token}
+
+
+@app.get("/dashboard/metabolism")
+def dashboard_cognitive_metabolism(
+    days: int = Query(7, ge=1, le=365),
+    tz_offset_minutes: int = Query(0, ge=-840, le=840),
+    diet_mode: Optional[str] = Query(None, pattern=r"^(balanced|deep_work|exploration|detox)$"),
+) -> Dict[str, Any]:
+    with get_conn() as conn:
+        return compute_cognitive_metabolism(
+            conn,
+            db.DB_PATH,
+            days=days,
+            tz_offset_minutes=tz_offset_minutes,
+            diet_mode=diet_mode,
+        )
+
+
+@app.post("/diet/mode")
+def update_diet_mode(payload: DietModePayload) -> Dict[str, Any]:
+    return set_active_diet_mode(db.DB_PATH, payload.mode)
+
+
+@app.get("/diet/pulse")
+def read_diet_pulse() -> Dict[str, Any]:
+    return get_active_diet_mode(db.DB_PATH)
+
 
 
 @app.get("/", include_in_schema=False)
