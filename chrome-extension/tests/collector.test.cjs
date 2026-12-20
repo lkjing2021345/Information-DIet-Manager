@@ -223,3 +223,29 @@ test('idle flush coalesces storage writes instead of rewriting unchanged empty s
   assert.equal(res.empty, true);
   assert.ok(setCalls <= 2);
 });
+test('recordVisit posts sanitized active dwell telemetry to /collect/visit without mutating queue', async () => {
+  let seenUrl, seenBody;
+  const f = await active({
+    fetchImpl: async (url, options) => {
+      seenUrl = url;
+      seenBody = JSON.parse(options.body);
+      return response({ recorded: 1, matched: true });
+    },
+  });
+  const ok = await f.collector.recordVisit({
+    url: 'https://github.com/org/repo?token=secret#section',
+    visitedAt: 1790208000000,
+    activeDwellMs: 42000,
+    maxScrollPct: 84,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(seenUrl, 'http://127.0.0.1:8000/collect/visit');
+  assert.deepEqual(seenBody, {
+    url: 'https://github.com/org/repo',
+    visited_at: 1790208000000,
+    active_dwell_ms: 42000,
+    max_scroll_pct: 84,
+  });
+  assert.equal((await f.collector.status()).queueSize, 0);
+  assert.equal((await f.collector.recordVisit({ url: 'http://127.0.0.1/local', visitedAt: 1, activeDwellMs: 2000 })).reason, 'filtered');
+});

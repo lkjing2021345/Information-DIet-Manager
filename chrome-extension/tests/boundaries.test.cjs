@@ -169,3 +169,59 @@ test('Readability extraction clones DOM only once, infers domain channels, and s
   assert.equal(requests.length, requestsAfterAck);
   assert.equal(clones, 1);
 });
+test('content script reports active dwell and scroll depth on visibility hide after acknowledgement', async () => {
+  let now = 200000, nextId = 0;
+  const timers = new Map(), requests = [], docListeners = {}, winListeners = {};
+  const location = { href: 'https://arxiv.org/abs/2604.0001' };
+  const cloned = { querySelectorAll: () => [], querySelector: () => ({ textContent: 'Deep reading technical article text. '.repeat(5) }) };
+  const document = {
+    visibilityState: 'visible', title: 'ArXiv Paper',
+    documentElement: { lang: 'en', scrollHeight: 2000 },
+    querySelector: () => null, cloneNode: () => cloned,
+    addEventListener: (name, fn) => { docListeners[name] = fn; },
+  };
+  const win = {
+    innerHeight: 800, scrollY: 700,
+    addEventListener: (name, fn) => { winListeners[name] = fn; },
+  };
+  const chrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: (msg, cb) => {
+        requests.push(msg);
+        cb(msg.type === 'CAN_COLLECT'
+          ? { ok: true, enabled: true, allowed: true, minTextLength: 40 }
+          : { ok: true, reason: 'queued' });
+      },
+    },
+  };
+  class Clock extends Date { static now() { return now; } }
+  let intervalFn = null;
+  vm.runInNewContext(source('content.js'), {
+    chrome, location, document, navigator: { language: 'en' }, Date: Clock, URL,
+    window: win,
+    MutationObserver: class { observe() {} },
+    setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id),
+    setInterval: fn => { intervalFn = fn; },
+  });
+  now += 301;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  // User scrolls and reads actively in visible window for 31s -> live heartbeat fires
+  win.scrollY = 1000;
+  winListeners.scroll();
+  now += 31000;
+  intervalFn();
+  await tick();
+  const heartbeatVisits = requests.filter(r => r.type === 'RECORD_VISIT');
+  assert.equal(heartbeatVisits.length, 1);
+  assert.equal(heartbeatVisits[0].payload.activeDwellMs, 31000);
+  assert.equal(heartbeatVisits[0].payload.maxScrollPct, 90);
+  // Hiding + pagehide with zero further elapsed dwell does not send duplicate telemetry
+  document.visibilityState = 'hidden';
+  docListeners.visibilitychange();
+  winListeners.pagehide();
+  await tick();
+  assert.equal(requests.filter(r => r.type === 'RECORD_VISIT').length, 1);
+});
