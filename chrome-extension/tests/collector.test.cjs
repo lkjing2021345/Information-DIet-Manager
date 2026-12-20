@@ -208,3 +208,112 @@ test('collector sends scoped key in header, hides it from status and recovers af
   assert.equal(sentKey, 'Bearer ' + 'd'.repeat(43));
   await assert.rejects(f.collector.updateSettings({ apiToken: 'short' }), /invalid_token/);
 });
+test('idle flush coalesces storage writes instead of rewriting unchanged empty state repeatedly', async () => {
+  let setCalls = 0;
+  const base = memory();
+  const counted = {
+    get: keys => base.get(keys),
+    remove: keys => base.remove(keys),
+    data: () => base.data(),
+    async set(update) { setCalls++; return base.set(update); },
+  };
+  const f = await active({ storage: counted });
+  setCalls = 0;
+  const res = await f.collector.flush();
+  assert.equal(res.empty, true);
+  assert.ok(setCalls <= 2);
+});
+test('recordVisit posts sanitized active dwell telemetry to /collect/visit without mutating queue', async () => {
+  let seenUrl, seenBody;
+  const f = await active({
+    fetchImpl: async (url, options) => {
+      seenUrl = url;
+      seenBody = JSON.parse(options.body);
+      return response({ recorded: 1, matched: true });
+    },
+  });
+  const ok = await f.collector.recordVisit({
+    url: 'https://github.com/org/repo?token=secret#section',
+    visitedAt: 1790208000000,
+    activeDwellMs: 42000,
+    maxScrollPct: 84,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(seenUrl, 'http://127.0.0.1:8000/collect/visit');
+  assert.deepEqual(seenBody, {
+    url: 'https://github.com/org/repo',
+    visited_at: 1790208000000,
+    active_dwell_ms: 42000,
+    max_scroll_pct: 84,
+  });
+  assert.equal((await f.collector.status()).queueSize, 0);
+  assert.equal((await f.collector.recordVisit({ url: 'http://127.0.0.1/local', visitedAt: 1, activeDwellMs: 2000 })).reason, 'filtered');
+});
+test('requestPairing and pollPairing execute PKCE S256 handshake and store collector token on approval', async () => {
+  const cryptoNode = require('node:crypto');
+  const issuedToken = 'k'.repeat(43);
+  let savedChallenge = null, approved = false;
+  const f = fixture({
+    fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      if (url === 'http://127.0.0.1:8000/pair/request') {
+        savedChallenge = body.code_challenge;
+        assert.match(savedChallenge, /^[a-f0-9]{64}$/);
+        return response({ request_id: 'req_1234567890abcdef', verification_code: '618-204', expires_in: 120 });
+      }
+      if (url === 'http://127.0.0.1:8000/pair/claim') {
+        const expected = cryptoNode.createHash('sha256').update(body.code_verifier).digest('hex');
+        assert.equal(expected, savedChallenge);
+        if (!approved) return response({ status: 'pending', verification_code: '618-204' });
+        return response({ status: 'approved', collector_token: issuedToken });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    },
+  });
+  await f.collector.initialize();
+  const reqRes = await f.collector.requestPairing('http://127.0.0.1:8000/collect');
+  assert.equal(reqRes.ok, true);
+  assert.equal(reqRes.verificationCode, '618-204');
+  assert.equal(f.collector.pairingStatus().pending, true);
+  assert.equal((await f.collector.pollPairing()).status, 'pending');
+  approved = true;
+  const claimRes = await f.collector.pollPairing();
+  assert.equal(claimRes.ok, true);
+  assert.equal(claimRes.status, 'approved');
+  assert.equal((await f.collector.settings()).apiToken, issuedToken);
+  assert.equal(f.collector.pairingStatus().pending, false);
+});
+test('evaluateNudge detects rapid shallow switching and diet mode drift, and snoozeNudge silences it', async () => {
+  let pulseMode = 'balanced', pulseRestricted = [];
+  const f = await active({
+    fetchImpl: async url => {
+      if (url.endsWith('/diet/pulse')) {
+        return response({ mode: pulseMode, updated_at: 1, targets: { restricted_channels: pulseRestricted } });
+      }
+      return response({ recorded: 1, matched: true });
+    },
+  });
+  assert.equal((await f.collector.evaluateNudge({ channel: 'edu' })).show, false);
+
+  // 4 shallow bounces (< 15s) trigger rapid_switch nudge
+  for (let i = 1; i <= 4; i++) {
+    await f.collector.recordVisit({ url: `https://example.test/short-${i}`, visitedAt: 1000 + i, activeDwellMs: 5000 });
+  }
+  const rapid = await f.collector.evaluateNudge({ channel: 'edu' });
+  assert.equal(rapid.show, true);
+  assert.equal(rapid.kind, 'rapid_switch');
+  assert.equal(rapid.count, 4);
+
+  // Snooze silences nudges for 25 minutes
+  f.collector.snoozeNudge(25);
+  assert.equal((await f.collector.evaluateNudge({ channel: 'edu' })).show, false);
+
+  // Advance past snooze + 10m window; switch backend diet pulse to deep_work restricting 'ent'
+  f.advance(26 * 60000);
+  pulseMode = 'deep_work';
+  pulseRestricted = ['ent', 'soc'];
+  const drift = await f.collector.evaluateNudge({ channel: 'ent' });
+  assert.equal(drift.show, true);
+  assert.equal(drift.kind, 'diet_drift');
+  assert.equal(drift.mode, 'deep_work');
+});

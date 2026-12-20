@@ -27,6 +27,10 @@ def _configured_db_path() -> Path:
 DB_PATH = _configured_db_path()
 
 
+def wal_enabled() -> bool:
+    return os.environ.get("IDM_SQLITE_WAL", "").strip().lower() in {"1", "true", "yes"}
+
+
 @contextmanager
 def _connection_scope(conn: sqlite3.Connection) -> Generator[sqlite3.Connection, None, None]:
     try:
@@ -80,6 +84,12 @@ def init_db(schema_path: Path) -> None:
         # executescript otherwise commits each DDL statement independently.
         # Keep additive setup atomic without attempting to migrate old tables.
         conn.executescript("BEGIN IMMEDIATE;\n" + schema + "\nCOMMIT;")
+        if wal_enabled():
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+            except sqlite3.OperationalError:
+                pass
 
 
 @contextmanager
@@ -88,5 +98,8 @@ def get_conn(*, timeout: float = 5.0) -> Generator[sqlite3.Connection, None, Non
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA secure_delete = ON")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        if wal_enabled():
+            conn.execute("PRAGMA synchronous = NORMAL")
         yield conn
         conn.commit()
