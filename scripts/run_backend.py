@@ -11,10 +11,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Start the single-process local IDM API")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--serve-ui", action="store_true", help="Serve compiled frontend/dist from the same process")
+    parser.add_argument("--demo", action="store_true", help="Use an isolated temporary synthetic showcase database")
     parser.add_argument("--reload", action="store_true", help="Development only: reload source changes")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
+    if args.demo:
+        import os
+        from scripts.seed_demo_showcase import default_demo_db_path, seed_isolated_demo_database
+        from src.hyh import db
+
+        demo_db = default_demo_db_path()
+        os.environ["IDM_DB_PATH"] = str(demo_db)
+        os.environ["IDM_DEMO_MODE"] = "1"
+        db.DB_PATH = demo_db
+        seed_isolated_demo_database(demo_db, force_reset=True)
     if args.serve_ui:
         import os
 
