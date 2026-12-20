@@ -31,7 +31,12 @@ async function close(server) { server.closeAllConnections(); await new Promise(r
 let context, backend, backendLog = '', stubMode = 'invalid', stubRequests = 0;
 const pageServer = http.createServer((_request, response) => {
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  response.end(`<!doctype html><html lang="en"><head><title>Synthetic reading fixture</title></head><body>
+  response.end(`<!doctype html><html lang="en"><head>
+    <title>《架构设计》SQLite reading fixture</title>
+    <meta property="article:tag" content="WAL模式">
+    <meta name="keywords" content="首页,官网,存储引擎">
+    <meta name="author" content="Synthetic Reviewer">
+  </head><body>
     <main><h1>Synthetic reading fixture</h1><form><textarea>PRIVATE_FORM_SENTINEL</textarea></form>
     <div contenteditable="true">PRIVATE_EDITOR_SENTINEL</div>
     <p>${'This synthetic article tests reliable local collection and contains no personal data. '.repeat(30)}</p></main></body></html>`);
@@ -90,7 +95,20 @@ async function run() {
   const saved = rows.items[0];
   assert.equal(saved.url.includes('SECRET_QUERY'), false); assert.equal(saved.url.includes('topic=tests'), true);
   assert.equal(saved.text.includes('PRIVATE_'), false); assert.deepEqual(Object.keys(saved.meta), ['pluginVersion']);
-  pass('real API confirms saved record; form/editor text, token and referrer are absent');
+  assert.equal(saved.author, 'Synthetic Reviewer');
+  assert.deepEqual(saved.tags, ['WAL模式', '架构设计', '存储引擎', 'SQLite']);
+  pass('real API confirms saved record with distilled nutrition tags and author; form/editor text, token and referrer are absent');
+
+  // Smart Ingredient Gate automatically skips search result noise pages
+  await page.bringToFront();
+  await page.goto(`http://fixture.test:${pagePort}/search?q=noise`);
+  await delay(1600);
+  assert.equal((await status()).queueSize, 0);
+  await popup.bringToFront();
+  await until(async () => (await popup.locator('#activeSiteBadge').textContent()) === '净菜自动跳过', 'popup identifies noise URL');
+  pass('smartFilter skips search result noise pages and surfaces live ingredient badge in popup');
+  await page.bringToFront();
+  await page.goto(`http://fixture.test:${pagePort}/first?topic=tests`);
   await page.bringToFront();
   await page.evaluate(() => { history.pushState({}, '', '/spa'); document.title = 'Synthetic SPA route'; });
   await until(async () => (await status()).queueSize === 1, 'SPA route collection');
@@ -169,12 +187,29 @@ async function run() {
     const host = document.querySelector('#idm-ambient-focus-host');
     return host?.shadowRoot?.querySelector('.msg')?.textContent || '';
   });
-  assert.ok(capsuleText.includes('深度攻坚模式'), 'Dynamic Island capsule displays synced Deep Work mode nudge');
+  assert.ok(capsuleText.includes('原切深读食谱'), 'Dynamic Island capsule displays synced Deep Reading recipe nudge');
   await page.evaluate(() => {
     document.querySelector('#idm-ambient-focus-host')?.shadowRoot?.querySelector('#idm-nudge-snooze')?.click();
   });
   await until(async () => await page.locator('#idm-ambient-focus-host').count() === 0, 'Dynamic Island capsule snoozes and detaches cleanly');
-  pass('Shadow-DOM Dynamic Island ambient focus capsule renders on Deep Work drift and snoozes cleanly');
+  pass('Shadow-DOM Dynamic Island diet capsule renders on recipe drift and snoozes cleanly');
+
+  // Verify 1-click site block/restore and pocket diet mode switcher in popup
+  await popup.bringToFront();
+  await until(async () => (await popup.locator('#activeSiteHost').textContent()) === 'video.bilibili.com', 'popup shows active tab host');
+  await popup.locator('#toggleSiteBlockBtn').click();
+  await until(async () => (await popup.locator('#activeSiteBadge').textContent()) === '不记录此站', '1-click site block applied');
+  assert.ok((await popup.locator('#blockedDomains').inputValue()).includes('video.bilibili.com'));
+  await popup.locator('#toggleSiteBlockBtn').click();
+  await until(async () => (await popup.locator('#activeSiteBadge').textContent()).includes('正常收录食材'), '1-click site restore applied');
+  await popup.locator('#dietModeBar [data-mode="deep_work"]').click();
+  await popup.waitForFunction(() => {
+    const activeBtn = document.querySelector('#dietModeBar [data-mode="deep_work"]');
+    const syncBtn = document.querySelector('#dietModeBar [data-mode="sync"]');
+    return activeBtn && !activeBtn.disabled && activeBtn.classList.contains('is-active') && !syncBtn.classList.contains('is-active');
+  });
+  assert.equal((await status()).localDietMode, 'deep_work');
+  pass('popup 1-click site block/restore and pocket recipe switcher persist cleanly');
 
   await popup.screenshot({ path: path.join(artifacts, 'popup.png'), fullPage: true });
   assert.deepEqual(errors, []);
