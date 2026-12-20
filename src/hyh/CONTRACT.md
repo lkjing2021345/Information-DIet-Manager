@@ -109,6 +109,10 @@ Backend normalization:
   - returns local inference capabilities (`onnxruntime_installed`, `onnx_providers`, `fast_tokenizer_installed`), active embedding engine/model/dimension & stale count (`needs_reindex`), and experimental classifier/sentiment backend status without exposing filesystem paths
 - `POST /embeddings/reindex?force=false&limit=5000`
   - batch-recomputes missing or stale item embeddings under the currently active embedder (`onnxruntime` or `hybrid-concept-v2`) and refreshes the in-memory vector search cache
+- `POST /pair/request` & `POST /pair/claim` & `GET /pair/pending` & `POST /pair/approve/{request_id}` & `POST /pair/reject/{request_id}`
+  - 1-click PKCE S256 browser extension pairing handshake: `/pair/request` and `/pair/claim` require an allowed extension or UI `Origin` (2 KiB body cap, max 5 pending 120s tickets); approval/rejection require **admin** key plus `X-IDM-Confirm: approve-pairing|reject-pairing`; successful claim atomically burns the ticket and returns only the write-scoped `collector_token`
+- `POST /desktop/exchange` & Single-Process Static UI (`IDM_SERVE_FRONTEND=1`, `IDM_DESKTOP_MODE=1`)
+  - when `IDM_SERVE_FRONTEND=1`, `GET /` and `/assets/*` serve compiled `frontend/dist` from the same Uvicorn process; when `IDM_DESKTOP_MODE=1`, `/desktop/exchange` exchanges a single-use 45s loopback bootstrap nonce for an in-memory admin session without placing capability keys in URLs or storage
 - `GET /dashboard/attention?days=7&from_ts=&to_ts=&tz_offset_minutes=`
   - aggregates `page_visits` joined with `items` over the requested window: `unique_pages`, `total_visits`, `revisit_pages`, `total_dwell_ms`, `measured_visits`, nullable `avg_dwell_ms`, `deep_visits` (`>= 120000 ms`), `skim_visits` (`< 15000 ms`), nullable `deep_visit_ratio`, `rapid_switch_pairs` (`< 20000 ms` gap), nullable `rapid_switch_ratio`, `channel_dwell_ms`, `channel_visits`, `hourly_visits`, and `top_pages`
   - `total` and `snapshot_at` stay fixed for the traversal; later inserts are outside its initial maximum ID and appear after refresh

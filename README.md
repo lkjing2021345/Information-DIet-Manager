@@ -10,14 +10,14 @@
 - [系统架构](docs/ARCHITECTURE.md)：说明 Chrome 扩展、本地 FastAPI 服务、SQLite、前端和实验分析链路如何协作。
 - [路线图](docs/ROADMAP.md)：按 0–3、3–6、6–12 个月拆分目标、验收门槛和未承诺事项。
 
-当前更准确的产品表述是：**可本地运行的 Windows + Chrome 信息饮食管理软件开发预览**。记录采集、查看、备份/恢复和删除属于稳定基础；分类、情感、相似度和综合指标属于实验性分析，必须与真实模型验收分开描述。后续质量迭代默认保留现有科技风界面、动效、四图布局、主题控制和右侧抽屉，只调整必要的数据接线、错误语义和验证说明。
+当前更准确的产品表述是：**本地优先（Local-First）的 Windows 桌面常驻 + Chrome 扩展信息饮食与注意力管理软件**。记录采集、活跃阅读停留遥测（`page_visits`）、SQLite FTS5 全文与 256 维双语混合检索、事务备份/增量恢复和删除属于稳定基础；分类、情感、相邻相似度及综合指标属于实验性分析（支持零重依赖开箱运行与 `ONNX Runtime` INT8 量化模型挂载），必须与经临床或大规模人群验证的诊断结论严格区分。后续质量迭代默认保留现有 `4d0bcd9` 科技风界面、动效、四图布局、主题控制和右侧抽屉，只调整必要的数据接线、错误语义和验证说明。
 
-第三轮增加了本机管理/采集密钥、来源与权限检查、页面记录备份、逐条/全部删除和事务恢复。**升级后需要分别给界面和扩展填写密钥，默认数据库位置也已改变**，详见下方升级说明。
+当前版本支持 **Windows 系统托盘桌面端无感自动解锁（`Start-IDM-Desktop.bat` / `scripts/run_desktop.py`）** 与 **浏览器扩展 PKCE 一键握手配对**，同时也兼容传统的手动密钥粘贴方式，详见下方启动说明。
 
 ## 当前界面与数据口径
 
 - **保留原外观**：恢复 `4d0bcd9` 的科技风首页、动效、四图布局与右侧抽屉。中英文、主题、高亮色、字体继续位于右上角齿轮；密钥连接、备份、恢复、删除也收进此设置面板，见 [本轮恢复说明](docs/ui-restoration-2026-09-26.md)。
-- **已保存记录**：从 `/items` 读取带时间的记录快照，每页 50 条，可加载更多。新记录在刷新或重开抽屉后加入。记录按页面去重，不等于访问次数、精确阅读时长或完整浏览历史。
+- **已保存记录与注意力时序**：从 `/items` 读取带时间的记录快照（支持派生 `.fts5` 索引毫秒级精确子串筛选、BM25 词法排序、256 维双语概念向量检索与 RRF 混合检索），每页 50 条，可加载更多。`items` 主表按规范化 URL 去重，同时独立时序表 `page_visits` 记录每次访问、前台可见阅读停留时长（`active_dwell_ms`）与最大滚动完读率（`max_scroll_pct`）。
 - **近 7 天实验分析**：只有点击按钮才请求 `/dashboard/visualization?days=7&force=true`，重新计算而不是复用旧缓存。分析范围是最近 7×24 小时，日趋势按 UTC；时间窗口可能跨 8 个日历日期。
 - **明确状态**：没有数据、样本不足、分析不可用、分析失败分别显示。缺失指标不补零，不生成固定评分、处方或虚构逐条情感标签。
 - **快照与覆盖范围**：图表来自同一次分析；新记录不会自动加入。超过分析行数上限时提示只读取最早的一部分。
@@ -60,7 +60,14 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r requirements/locks/installer.txt
 .\.venv\Scripts\python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r requirements/locks/runtime-windows-py312.txt
 
-# 默认使用当前 Windows 用户的 LocalAppData 数据目录
+# 方式 A（推荐日常使用）：Windows 托盘桌面端 + 单进程一体化启动（自动构建前端并免复制密钥解锁）
+.\.venv\Scripts\python.exe scripts/run_desktop.py
+# 或直接双击根目录 Start-IDM-Desktop.bat 无黑框后台常驻运行
+
+# 方式 B（单进程服务模式）：同一进程托管编译后的前端与 API
+.\.venv\Scripts\python.exe scripts/run_backend.py --serve-ui
+
+# 方式 C（纯后端 API 开发模式）：默认使用当前 Windows 用户的 LocalAppData 数据目录
 .\.venv\Scripts\python.exe scripts/run_backend.py
 ```
 
@@ -129,9 +136,9 @@ npm run dev -- --host 127.0.0.1 --strictPort
 
 扩展数据状态保存在 `idm_state_v1`，迁移成功后移除旧存储键。降级到旧扩展不会识别新队列，暂不支持直接降级恢复；升级前如需保留关键待同步数据，应先确认完成同步。
 
-### 实验分析
+### 实验分析与端侧 ONNX 推理
 
-基础服务可以独立保存和查看记录。完整分析依赖 `src/lsj/` 中的代码、额外依赖和模型配置，目前仍存在导入及依赖问题；仅安装其 `requirements.txt` 不能视为完整推理环境已经可用。
+即使在仅安装 `requirements-runtime.txt` 的精简环境中，系统也内置了零重依赖的 256 维双语概念向量器（`hybrid-concept-v2`）与轻量化实验统计管线（`src/hyh/local_analysis_pipeline.py`），开箱即可运行主页四张实验统计图表与混合语义检索。若需挂载量化神经网络模型，可在独立导出环境通过 `python scripts/export_onnx_models.py` 导出 INT8 动态量化 `.onnx` 模型至 `<数据目录>/models/{embedding,classifier,sentiment}` 并安装 `onnxruntime`，无需在用户端部署体积庞大的 PyTorch。完整旧版 `src/lsj/` 词典与 TF-IDF 分析链路仍保持兼容。
 
 依赖缺失或分析运行失败时，界面会显示不可用/失败，保留原始记录入口。第二轮已验证合成页面采集到本地数据库的链路；真实模型推理、训练和结论有效性仍未通过验收。
 
