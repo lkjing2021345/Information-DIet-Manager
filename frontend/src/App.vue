@@ -153,13 +153,13 @@
             <span v-if="sentimentMixLabel" class="telemetry-chip">{{ sentimentMixLabel }}</span>
           </template>
           <span v-if="recordsUpdatedAt" class="snapshot-micro" data-testid="records-status">
-            {{ t.updated }} {{ formatTime(records.snapshotAt) }} · {{ recordsRefreshed ? t.recordsRefreshed : t.snapshotHint }}<span v-if="recordsError"> · {{ t.stale }}</span>
+            {{ t.updated }} {{ formatTime(records.snapshotAt) }}<template v-if="recordsRefreshed"> · {{ t.recordsRefreshed }}</template><span v-if="recordsError"> · {{ t.stale }}</span>
           </span>
         </div>
 
         <!-- Progressive Disclosure Provenance Drawer -->
         <div v-show="showProvenance" class="provenance-drawer" data-testid="provenance-panel">
-          <p>{{ t.recordLimit }} {{ t.analysisLimit }}</p>
+          <p>{{ t.recordLimit }} {{ t.snapshotHint }} {{ t.analysisLimit }}</p>
           <p v-if="analysis.generatedAt">{{ t.snapshot }} {{ formatTime(analysis.generatedAt) }}</p>
           <p v-if="analysis.window.from_ts != null">
             {{ t.window }} {{ formatZoneTime(analysis.window.from_ts, analysis.dateTimezone) }} — {{ formatZoneTime(analysis.window.to_ts, analysis.dateTimezone) }} ({{ analysis.dateTimezone }})
@@ -179,10 +179,30 @@
           :lang="lang"
           :t="t"
           @select-diet-mode="selectDietMode"
-          @open-breathe="showBreathe = true"
           @inspect-item="openRecords"
         />
       </section>
+
+      <!-- Option B: Narrative Information Diet Receipt & Actionable Triage Stubs -->
+      <DietNarrativeReceipt
+        :inert="drawerOpen"
+        :analysis="analysis"
+        :metabolism="metabolismData"
+        :records-items="records.items"
+        :topic-breakdown="topicBreakdown"
+        :active-category="category"
+        :active-topic-label="categoryLabel(category)"
+        :cross-bridge-count="activeCrossBridgeCount"
+        :echo-meta="echoFooterMeta"
+        :is-light-mode="settings.isLightMode"
+        :theme-color="settings.themeColor"
+        :window-days="analysisOptions.days"
+        :lang="lang"
+        :t="t"
+        @select-category="key => { category = key }"
+        @open-drawer-lens="({ lens, itemId }) => openRecords(itemId, lens)"
+        @spotlight-bridges="spotlightConstellationBridges"
+      />
 
       <!-- Asymmetric 12-Column Analytics Grid -->
       <main class="bento-grid dashboard-grid" :inert="drawerOpen" :aria-label="t.charts">
@@ -192,9 +212,37 @@
               <h2 :title="t.categoriesHint">{{ t.categories }}</h2>
               <p class="card-subtitle">{{ t.categoriesSub }}</p>
             </div>
-            <span v-if="category !== 'global'" class="card-pill accent-pill">{{ categoryLabel(category) }}</span>
+            <button
+              v-if="category !== 'global'"
+              type="button"
+              class="card-pill accent-pill clickable-card-pill"
+              @click="category = 'global'"
+            >
+              {{ categoryLabel(category) }} · {{ t.returnGlobal }} ×
+            </button>
+            <span v-else-if="hasTopicDwellRing" class="card-pill">
+              {{ t.categoriesDualBadge }}
+            </span>
           </div>
-          <div ref="pieRef" class="chart-container" role="img" :aria-label="t.categories"></div>
+          <div ref="pieRef" class="chart-container" :class="{ 'pie-with-matrix': topicBreakdown.length > 0 }" role="img" :aria-label="t.categories"></div>
+          <div v-if="topicBreakdown.length" class="topic-pill-matrix" data-testid="topic-pill-matrix">
+            <button
+              v-for="item in topicBreakdown"
+              :key="item.id"
+              type="button"
+              class="topic-chip-btn"
+              :class="{ active: category === item.id, dimmed: category !== 'global' && category !== item.id }"
+              :style="{ '--topic-hue': item.color }"
+              @click="category = category === item.id ? 'global' : item.id"
+            >
+              <span class="topic-dot"></span>
+              <span class="topic-name">{{ item.label }}</span>
+              <strong class="topic-pct">{{ item.countPct }}%</strong>
+              <span v-if="item.dwellPct !== null" class="topic-dwell" :class="{ 'is-heavy': item.isDeepHeavy }">
+                {{ t.topicTimeTag.replace('{pct}', item.dwellPct) }}
+              </span>
+            </button>
+          </div>
         </article>
 
         <article class="bento-card tech-card liquid-glass spotlight-card bento-span-7" @mousemove="onCardPointerMove">
@@ -203,11 +251,29 @@
               <h2 :title="t.graphHint">{{ category === 'global' ? t.graph : `${categoryLabel(category)} · ${t.graph}` }}</h2>
               <p class="card-subtitle">{{ t.graphHint }}</p>
             </div>
-            <span class="card-pill" data-testid="constellation-badge">
-              {{ isLiveConstellation ? `${t.constellationLiveBadge} (${metabolismData.constellation.nodeCount})` : t.constellationFallbackBadge }}
-            </span>
+            <div class="card-head-tools">
+              <button
+                v-if="activeCrossBridgeCount > 0"
+                type="button"
+                class="card-pill clickable-card-pill bridge-lens-btn"
+                :class="{ 'is-active': constellationBridgeOnly }"
+                data-testid="bridge-spotlight-toggle"
+                @click="constellationBridgeOnly = !constellationBridgeOnly"
+              >
+                <span class="bridge-spark"></span>
+                {{ t.bridgeSpotlightBtn }} {{ activeCrossBridgeCount }}
+              </button>
+              <span class="card-pill" data-testid="constellation-badge">
+                {{ constellationBadgeText }}
+              </span>
+            </div>
           </div>
-          <div ref="graphRef" class="chart-container" role="img" :aria-label="t.graphHint"></div>
+          <div ref="graphRef" class="chart-container" :class="{ 'chart-with-footer': isLiveConstellation }" role="img" :aria-label="t.graphHint"></div>
+          <div v-if="isLiveConstellation" class="card-micro-footer">
+            <span class="micro-key-item"><i class="key-circle"></i>{{ t.constellationKeySize }}</span>
+            <span class="micro-key-item"><i class="key-dash"></i>{{ t.constellationKeyBridge }}</span>
+            <span class="micro-key-hint">{{ t.constellationKeyClick }}</span>
+          </div>
         </article>
 
         <article class="bento-card tech-card liquid-glass spotlight-card bento-span-6" @mousemove="onCardPointerMove">
@@ -216,8 +282,20 @@
               <h2 :title="t.repetitionHint">{{ category === 'global' ? t.repetition : `${categoryLabel(category)} · ${t.repetition}` }}</h2>
               <p class="card-subtitle">{{ t.repetitionSub }}</p>
             </div>
+            <span
+              v-if="echoDiagnosticBadge"
+              class="card-pill"
+              :class="`tone-${echoDiagnosticBadge.tone}`"
+              data-testid="echo-diagnostic-badge"
+            >
+              {{ echoDiagnosticBadge.label }}
+            </span>
           </div>
-          <div ref="repeatRef" class="chart-container" role="img" :aria-label="t.repetitionHint"></div>
+          <div ref="repeatRef" class="chart-container" :class="{ 'chart-with-footer': Boolean(echoFooterMeta) }" role="img" :aria-label="t.repetitionHint"></div>
+          <div v-if="echoFooterMeta" class="card-micro-footer">
+            <span class="micro-stat emerald-stat">{{ echoFooterMeta.cleanLabel }}</span>
+            <span class="micro-key-hint">{{ echoFooterMeta.peakLabel }}</span>
+          </div>
         </article>
 
         <article class="bento-card tech-card liquid-glass spotlight-card bento-span-6" @mousemove="onCardPointerMove">
@@ -226,8 +304,36 @@
               <h2 :title="t.sentimentHint">{{ category === 'global' ? t.sentiment : `${categoryLabel(category)} · ${t.sentiment}` }}</h2>
               <p class="card-subtitle">{{ t.sentimentSub }}</p>
             </div>
+            <div class="card-head-tools">
+              <div v-if="sentimentSpectrumBar" class="mini-seg-switch" role="group" data-testid="sentiment-mode-switch">
+                <button
+                  type="button"
+                  class="mini-seg-btn"
+                  :class="{ active: sentimentViewMode === 'bar' }"
+                  @click="sentimentViewMode = 'bar'"
+                >
+                  {{ t.sentModeBar }}
+                </button>
+                <button
+                  type="button"
+                  class="mini-seg-btn"
+                  :class="{ active: sentimentViewMode === 'line' }"
+                  @click="sentimentViewMode = 'line'"
+                >
+                  {{ t.sentModeLine }}
+                </button>
+              </div>
+              <div v-if="sentimentSpectrumBar" class="sentiment-mini-spectrum" :title="sentimentFooterText || ''" data-testid="sentiment-spectrum-bar">
+                <span class="sent-seg pos" :style="{ width: `${sentimentSpectrumBar.pos}%` }"></span>
+                <span class="sent-seg neu" :style="{ width: `${sentimentSpectrumBar.neu}%` }"></span>
+                <span class="sent-seg neg" :style="{ width: `${sentimentSpectrumBar.neg}%` }"></span>
+              </div>
+            </div>
           </div>
-          <div ref="sentimentRef" class="chart-container" role="img" :aria-label="t.sentimentHint"></div>
+          <div ref="sentimentRef" class="chart-container" :class="{ 'chart-with-footer': Boolean(sentimentFooterText) }" role="img" :aria-label="t.sentimentHint"></div>
+          <div v-if="sentimentFooterText" class="card-micro-footer">
+            <span class="micro-stat">{{ sentimentFooterText }}</span>
+          </div>
         </article>
       </main>
     </div>
@@ -315,7 +421,7 @@
       @delete-all="deleteAll"
     />
 
-    <!-- Right-Side Spatial Glass Reading Trace Drawer -->
+    <!-- Right-Side Cognitive Digestion Capsule & Expandable Dual-Column Gallery -->
     <RecordsDrawer
       ref="recordsDialog"
       :open="drawerOpen"
@@ -326,18 +432,14 @@
       :tags="recordTags"
       :theme-color="settings.themeColor"
       :highlighted-id="highlightedRecordId"
+      :initial-lens="requestedDrawerLens"
+      :resonance-map="drawerResonanceMap"
+      :resonance-loading-id="drawerResonanceLoadingId"
       :lang="lang"
       :t="t"
       @close="closeRecords"
       @load-more="fetchRecords(true)"
-    />
-
-    <!-- 60s Mindful Breathing Sanctuary Overlay -->
-    <MindfulBreathingOverlay
-      :open="showBreathe"
-      :lang="lang"
-      :accent-color="activeDietPreset.hue"
-      @close="showBreathe = false"
+      @find-resonance="loadDrawerItemResonance"
     />
   </div>
 </template>
@@ -347,12 +449,12 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } from
 import './styles/liquid-glass.css'
 import AmbientParticleField from './components/AmbientParticleField.vue'
 import CognitiveMetabolismStudio from './components/CognitiveMetabolismStudio.vue'
-import MindfulBreathingOverlay from './components/MindfulBreathingOverlay.vue'
+import DietNarrativeReceipt from './components/DietNarrativeReceipt.vue'
 import SpotlightModal from './components/SpotlightModal.vue'
 import PreferencesModal from './components/PreferencesModal.vue'
 import RecordsDrawer from './components/RecordsDrawer.vue'
 import { MESSAGES, ALLOWED_FONTS, DEFAULT_FONT, DIET_MODES } from './i18n/messages.js'
-import { createCyberCharts } from './cyber-charts.js'
+import { createCyberCharts, resolveStarCategory, TOPIC_COLORS } from './cyber-charts.js'
 import { createLocalApi } from './local-api.js'
 import {
   analysisSnapshot, emptyAnalysis, recordsPage, mergeRecordsPage,
@@ -411,16 +513,21 @@ const showSettings = ref(false)
 const activePrefTab = ref('connection')
 const showSpotlight = ref(false)
 const showProvenance = ref(false)
-const showBreathe = ref(false)
 const highlightedRecordId = ref(null)
+const requestedDrawerLens = ref('all')
 const metabolismData = ref(null)
+const constellationBridgeOnly = ref(false)
+const sentimentViewMode = ref('bar')
 
 const activeDietPreset = computed(() => DIET_MODES.find(m => m.id === settings.dietMode) || DIET_MODES[0])
-const isLiveConstellation = computed(() => (
-  analysis.value.status === 'ready'
-  && category.value === 'global'
-  && Number(metabolismData.value?.constellation?.nodeCount || 0) >= 3
-))
+const isLiveConstellation = computed(() => {
+  if (analysis.value.status !== 'ready') return false
+  const c = metabolismData.value?.constellation
+  if (!c || Number(c.nodeCount || 0) < 3 || !Array.isArray(c.nodes)) return false
+  if (category.value === 'global') return true
+  if (!(Number(analysis.value.counts?.[category.value]) > 0)) return false
+  return c.nodes.some(star => resolveStarCategory(star) === category.value)
+})
 const resolvedFontStack = computed(() => {
   const raw = settings.fontFamily || DEFAULT_FONT
   if (/Microsoft YaHei|PingFang SC|Songti SC/i.test(raw)) return raw
@@ -479,6 +586,8 @@ const inferenceData = ref(null), inferenceLoading = ref(false)
 const pendingPairings = ref(null), pairingsLoading = ref(false)
 const rankedData = ref(null), rankedLoading = ref(false)
 const similarData = ref(null), similarLoading = ref(false)
+const drawerResonanceMap = reactive({})
+const drawerResonanceLoadingId = ref(null)
 
 let dataGeneration = 0
 const emptyRecords = () => ({ items: [], total: null, page: 0, pageSize: 50, hasMore: false, nextCursor: null, snapshotAt: null })
@@ -541,6 +650,144 @@ const sentimentMixLabel = computed(() => {
   return `${t.value.positive} ${fmt(dist.positive)}% · ${t.value.neutral} ${fmt(dist.neutral)}% · ${t.value.negative} ${fmt(dist.negative)}%`
 })
 
+const constellationBadgeText = computed(() => {
+  if (!isLiveConstellation.value) return t.value.constellationFallbackBadge
+  const c = metabolismData.value?.constellation
+  if (category.value === 'global') {
+    const nodes = Number(c?.nodeCount || 0)
+    const edges = Number(c?.edgeCount || 0)
+    return edges > 0
+      ? `${t.value.constellationLiveBadge} (${nodes} · ${edges} ${t.value.constellationBridges})`
+      : `${t.value.constellationLiveBadge} (${nodes})`
+  }
+  const matchedIds = new Set(
+    (c?.nodes || []).filter(s => resolveStarCategory(s) === category.value).map(s => s.id)
+  )
+  const nodes = matchedIds.size
+  const edges = (c?.edges || []).filter(e => matchedIds.has(e.source) || matchedIds.has(e.target)).length
+  return edges > 0
+    ? `${t.value.constellationLiveBadge} (${nodes} · ${edges} ${t.value.constellationBridges})`
+    : `${t.value.constellationLiveBadge} (${nodes})`
+})
+
+const echoDiagnosticBadge = computed(() => {
+  if (analysis.value.status !== 'ready') return null
+  const pts = (analysis.value.series?.[category.value]?.repeat || []).filter(v => typeof v === 'number' && Number.isFinite(v))
+  if (!pts.length) return null
+  const mean = Number((pts.reduce((s, v) => s + v, 0) / pts.length).toFixed(1))
+  const peak = Number(Math.max(...pts).toFixed(1))
+  if (peak >= 35) return { tone: 'amber', label: t.value.echoPeak.replace('{peak}', peak) }
+  if (mean <= 15) return { tone: 'emerald', label: t.value.echoDiverse.replace('{mean}', mean) }
+  return { tone: 'cyan', label: t.value.echoModerate.replace('{mean}', mean) }
+})
+
+const sentimentSpectrumBar = computed(() => {
+  if (analysis.value.status !== 'ready') return null
+  if (category.value === 'global') {
+    const dist = analysis.value.sentimentDistribution || {}
+    if (!Object.keys(dist).length) return null
+    const pos = Math.max(0, Number(dist.positive) || 0)
+    const neu = Math.max(0, Number(dist.neutral) || 0)
+    const neg = Math.max(0, Number(dist.negative) || 0)
+    return (pos + neu + neg) > 0 ? { pos, neu, neg } : null
+  }
+  const s = analysis.value.series?.[category.value]
+  if (!s) return null
+  const avg = arr => {
+    const valid = (arr || []).filter(v => typeof v === 'number' && Number.isFinite(v))
+    return valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null
+  }
+  const pos = avg(s.positive), neu = avg(s.neutral), neg = avg(s.negative)
+  if (pos === null || neu === null || neg === null || (pos + neu + neg) <= 0) return null
+  return { pos, neu, neg }
+})
+
+const topicBreakdown = computed(() => {
+  if (analysis.value.status !== 'ready') return []
+  const entries = Object.entries(analysis.value.counts || {})
+    .filter(([, v]) => Number.isSafeInteger(v) && v > 0)
+  const totalCount = entries.reduce((sum, [, v]) => sum + v, 0)
+  if (!totalCount) return []
+
+  const dwellByCat = {}
+  let totalDwell = 0
+  const stars = metabolismData.value?.constellation?.nodes
+  if (Array.isArray(stars)) {
+    for (const s of stars) {
+      const ms = Math.max(0, Number(s?.dwell_ms || 0))
+      if (ms <= 0) continue
+      const k = resolveStarCategory(s)
+      dwellByCat[k] = (dwellByCat[k] || 0) + ms
+      totalDwell += ms
+    }
+  }
+
+  return entries
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([id, count]) => {
+      const countShare = count / totalCount
+      const dwellShare = totalDwell > 0 ? (dwellByCat[id] || 0) / totalDwell : null
+      return {
+        id,
+        label: categoryLabel(id),
+        count,
+        countPct: Number((countShare * 100).toFixed(1)),
+        dwellPct: dwellShare !== null ? Math.round(dwellShare * 100) : null,
+        isDeepHeavy: dwellShare !== null && (dwellShare - countShare) >= 0.08,
+        color: TOPIC_COLORS[id] || settings.themeColor,
+      }
+    })
+})
+
+const hasTopicDwellRing = computed(() => topicBreakdown.value.some(item => (item.dwellPct || 0) > 0))
+
+const activeCrossBridgeCount = computed(() => {
+  if (!isLiveConstellation.value) return 0
+  const c = metabolismData.value?.constellation
+  const nodes = c?.nodes || []
+  const edges = c?.edges || []
+  const catById = new Map(nodes.map(s => [s.id, resolveStarCategory(s)]))
+  const uniqueCats = new Set(catById.values())
+  const isCross = e => (
+    uniqueCats.size > 1
+      ? catById.get(e.source) !== catById.get(e.target)
+      : Boolean(e.bridge)
+  )
+  if (category.value === 'global') {
+    return edges.filter(isCross).length
+  }
+  return edges.filter(e => (
+    isCross(e) && (catById.get(e.source) === category.value || catById.get(e.target) === category.value)
+  )).length
+})
+
+const echoFooterMeta = computed(() => {
+  if (analysis.value.status !== 'ready') return null
+  const s = analysis.value.series?.[category.value]
+  if (!s || !Array.isArray(s.dates) || !Array.isArray(s.repeat)) return null
+  const pairs = []
+  s.repeat.forEach((val, idx) => {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      const rawDate = String(s.dates[idx] || '')
+      pairs.push({ val, day: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate.slice(5) : rawDate })
+    }
+  })
+  if (!pairs.length) return null
+  const cleanCount = pairs.filter(p => p.val < 35).length
+  const peakItem = pairs.reduce((best, cur) => (cur.val > best.val ? cur : best), pairs[0])
+  return {
+    cleanLabel: t.value.echoCleanDays.replace('{clean}', cleanCount).replace('{total}', pairs.length),
+    peakLabel: t.value.echoPeakDay.replace('{peak}', Number(peakItem.val.toFixed(1))).replace('{day}', peakItem.day),
+  }
+})
+
+const sentimentFooterText = computed(() => {
+  const bar = sentimentSpectrumBar.value
+  if (!bar) return null
+  const fmt = val => Number((Number(val) || 0).toFixed(1))
+  return `${t.value.positive} ${fmt(bar.pos)}% · ${t.value.neutral} ${fmt(bar.neu)}% · ${t.value.negative} ${fmt(bar.neg)}%`
+})
+
 const categoryLabel = key => key === 'global' ? t.value.allCategories : (t.value.cats[key] || key)
 const sourceLabel = source => source === 'plugin' ? t.value.plugin : source === 'import' ? t.value.imported : (source || t.value.unknown)
 const formatTime = value => typeof value === 'number' && Number.isFinite(new Date(value).getTime())
@@ -561,7 +808,10 @@ function resetData({ preserveFilters = false } = {}) {
   analysis.value = emptyAnalysis(); category.value = 'global'; deleteRecordId.value = ''
   summaryData.value = null; historyData.value = null; summaryError.value = ''
   attentionData.value = null; inferenceData.value = null; pendingPairings.value = null; rankedData.value = null; similarData.value = null
+  for (const k of Object.keys(drawerResonanceMap)) delete drawerResonanceMap[k]
+  drawerResonanceLoadingId.value = null
   metabolismData.value = null
+  constellationBridgeOnly.value = false
   highlightedRecordId.value = null
   if (!preserveFilters) {
     filterDraft.q = ''; filterDraft.source = ''; filterDraft.mode = 'snapshot'
@@ -605,7 +855,7 @@ async function selectDietMode(modeId) {
 function disconnect() {
   api?.disconnect(); connected.value = false; keyDraft.value = ''; resetData()
   restoreFile.value = null; importFile.value = null; maintenanceMessage.value = ''
-  drawerOpen.value = false; showSpotlight.value = false; showBreathe.value = false
+  drawerOpen.value = false; showSpotlight.value = false
   activePrefTab.value = 'connection'; showSettings.value = true
 }
 
@@ -838,6 +1088,24 @@ async function resolvePairing(requestId, approve) {
   }
 }
 
+async function loadDrawerItemResonance(id) {
+  if (!connected.value || maintenance.value || !id || drawerResonanceLoadingId.value) return
+  if (drawerResonanceMap[id]) return
+  drawerResonanceLoadingId.value = id
+  const epoch = dataGeneration
+  try {
+    const { data } = await api.get(`/items/${id}/similar`, { params: { limit: 3 } })
+    if (epoch === dataGeneration) drawerResonanceMap[id] = similarItemsList(data).items || []
+  } catch (error) {
+    if (epoch === dataGeneration && error.message === 'HTTP_401') {
+      disconnect()
+      connectionMessage.value = t.value.keyError
+    }
+  } finally {
+    if (drawerResonanceLoadingId.value === id) drawerResonanceLoadingId.value = null
+  }
+}
+
 async function loadSimilarRecords(id) {
   if (!connected.value || maintenance.value || !id || similarLoading.value) return
   similarLoading.value = true
@@ -1028,18 +1296,25 @@ watch(drawerOpen, open => {
   }
 })
 
-async function openRecords(focusItemId = null) {
+async function openRecords(focusItemId = null, lens = 'all') {
   if (!connected.value || maintenance.value) return
   highlightedRecordId.value = focusItemId
+  requestedDrawerLens.value = typeof lens === 'string' && lens ? lens : 'all'
   showSettings.value = false; showSpotlight.value = false; drawerOpen.value = true
   await nextTick()
   recordsDialog.value?.focus()
   fetchRecords()
 }
 
+function spotlightConstellationBridges() {
+  constellationBridgeOnly.value = true
+  graphRef.value?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+}
+
 async function closeRecords() {
   drawerOpen.value = false
   highlightedRecordId.value = null
+  requestedDrawerLens.value = 'all'
   await nextTick()
   recordsButton.value?.focus()
 }
@@ -1049,15 +1324,11 @@ function onWindowKeydown(event) {
     event.preventDefault()
     if (drawerOpen.value) drawerOpen.value = false
     showSettings.value = false
-    showBreathe.value = false
     showSpotlight.value = !showSpotlight.value
     return
   }
   if (event.key === 'Escape') {
-    if (showBreathe.value) {
-      event.preventDefault()
-      showBreathe.value = false
-    } else if (showSpotlight.value) {
+    if (showSpotlight.value) {
       event.preventDefault()
       showSpotlight.value = false
     } else if (showSettings.value) {
@@ -1069,23 +1340,30 @@ function onWindowKeydown(event) {
 
 function updateCharts() {
   if (disposed || !charts) return
+  charts.resize()
   charts.render({
     analysis: analysis.value,
     category: category.value,
     settings,
     constellation: metabolismData.value?.constellation || null,
+    bridgeOnly: constellationBridgeOnly.value,
+    sentimentMode: sentimentViewMode.value,
     labels: {
       categoryName: categoryLabel,
       noData: t.value.noData,
       missingMetric: t.value.missingMetric,
       returnGlobal: t.value.returnGlobal,
+      pieCenterSamples: t.value.pieCenterSamples,
+      dwellTooltip: t.value.categoriesDwellTooltip,
+      echoAlertLine: t.value.echoAlertLine,
+      echoSeriesName: t.value.repetition,
       sent: [t.value.positive, t.value.neutral, t.value.negative],
       graphRoot: t.value.graphRoot,
     },
   })
 }
 
-watch([analysis, category, settings, metabolismData], () => nextTick(updateCharts), { deep: true })
+watch([analysis, category, settings, metabolismData, constellationBridgeOnly, sentimentViewMode], () => nextTick(updateCharts), { deep: true })
 const resize = () => charts?.resize()
 
 onMounted(() => {
@@ -1119,7 +1397,7 @@ onMounted(() => {
     probeHealth()
   }
   timer = setInterval(() => {
-    if (!drawerOpen.value && !showSettings.value && !showSpotlight.value && !showBreathe.value) fetchRecords(false, true)
+    if (!drawerOpen.value && !showSettings.value && !showSpotlight.value) fetchRecords(false, true)
   }, 30000)
 })
 
@@ -1476,10 +1754,213 @@ onUnmounted(() => {
   color: var(--primary-color);
   border-color: color-mix(in srgb, var(--primary-color) 36%, transparent);
 }
+.clickable-card-pill {
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+.clickable-card-pill:hover {
+  background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+  border-color: var(--primary-color);
+}
+.card-pill.tone-emerald {
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.34);
+  background: rgba(16, 185, 129, 0.08);
+}
+.card-pill.tone-cyan {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.34);
+  background: rgba(56, 189, 248, 0.08);
+}
+.card-pill.tone-amber {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.08);
+}
+.sentiment-mini-spectrum {
+  width: 96px;
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  gap: 1.5px;
+  background: var(--glass-bg-subtle);
+  flex-shrink: 0;
+}
+.sent-seg {
+  height: 100%;
+  transition: width 0.35s var(--spring-out);
+}
+.sent-seg.pos { background: #10b981; }
+.sent-seg.neu { background: #94a3b8; }
+.sent-seg.neg { background: #f59e0b; }
 
 .chart-container {
   width: 100%;
   height: 300px;
+}
+.chart-container.pie-with-matrix {
+  height: 224px;
+}
+.chart-container.chart-with-footer {
+  height: 268px;
+}
+
+.card-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bridge-lens-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+.bridge-spark {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary-color);
+  opacity: 0.72;
+}
+.bridge-lens-btn.is-active {
+  color: var(--primary-color);
+  border-color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+}
+.bridge-lens-btn.is-active .bridge-spark {
+  opacity: 1;
+  box-shadow: 0 0 8px var(--primary-color);
+}
+
+.mini-seg-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--hairline);
+}
+.mini-seg-btn {
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 560;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+.mini-seg-btn.active {
+  background: color-mix(in srgb, var(--primary-color) 15%, var(--glass-bg-elevated, rgba(255,255,255,0.08)));
+  color: var(--text-primary);
+}
+
+.topic-pill-matrix {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.topic-chip-btn {
+  font: inherit;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8.5px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-bg-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, opacity 0.16s ease;
+}
+.topic-chip-btn:hover {
+  border-color: color-mix(in srgb, var(--topic-hue) 55%, var(--hairline));
+  color: var(--text-primary);
+}
+.topic-chip-btn.active {
+  border-color: var(--topic-hue);
+  background: color-mix(in srgb, var(--topic-hue) 13%, transparent);
+  color: var(--text-primary);
+}
+.topic-chip-btn.dimmed {
+  opacity: 0.52;
+}
+.topic-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--topic-hue);
+  flex-shrink: 0;
+}
+.topic-pct {
+  font-weight: 640;
+  color: var(--text-primary);
+}
+.topic-dwell {
+  font-size: 0.68rem;
+  padding-left: 4px;
+  border-left: 1px solid var(--hairline);
+  color: var(--text-tertiary);
+}
+.topic-dwell.is-heavy {
+  color: #10b981;
+  font-weight: 600;
+}
+
+.card-micro-footer {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.micro-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.key-circle {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  opacity: 0.65;
+}
+.key-dash {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 1.8px dashed var(--primary-color);
+}
+.micro-stat {
+  font-weight: 560;
+  color: var(--text-secondary);
+}
+.emerald-stat {
+  color: #10b981;
+}
+.micro-key-hint {
+  margin-left: auto;
+  color: var(--text-tertiary);
 }
 
 @media (max-width: 960px) {
