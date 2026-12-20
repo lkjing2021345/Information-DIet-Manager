@@ -97,10 +97,11 @@ Backend normalization:
 
 - `GET /items?page=1&page_size=20`
   - legacy offset pagination; each response is internally consistent, but separate pages can shift under concurrent writes
-- `GET /items?pagination=cursor&page_size=50&cursor=...&q=&source=&channel=&from_ts=&to_ts=&include_attention=false`
+- `GET /items?pagination=cursor&page_size=50&cursor=...&q=&source=&channel=&from_ts=&to_ts=&include_attention=false&include_nutrition=false`
   - omit `cursor` for the first page; return `page`, `page_size`, `total`, `items`, `pagination: "cursor"`, `snapshot_at`, `has_more` and nullable `next_cursor`
   - optional filters (`q` escaped substring across `title`/`url`/`text` pre-filtered via a derived `<db>.fts5` trigram/bigram index, `source` in `plugin|import`, `channel`, `from_ts`, `to_ts`) apply consistently to both cursor and legacy offset modes; active filters are cryptographically bound into the cursor and changing filters mid-cursor returns `400`
   - when `include_attention=true`, each returned item includes `attention: {visit_count, total_dwell_ms, max_scroll_pct, last_visited_at}` aggregated from `page_visits`
+  - when `include_nutrition=true`, each returned item includes `nutrition` (either the cached experimental Nutrition Facts Label from `<db>.nutrition.sqlite3` or `null` when unanalyzed)
 - `GET /items/search?q=...&mode=hybrid|fts|semantic&limit=20&source=&channel=&from_ts=&to_ts=&include_attention=true`
   - ranked retrieval combining derived SQLite FTS5 BM25 (`fts`), local semantic vector cosine similarity (`semantic` using active ONNX Runtime embedder or built-in 256-d `hybrid-concept-v2`), or Reciprocal Rank Fusion (`hybrid`), returning `embedding_model` and `search_meta` (`score`, `fts_score`, `semantic_score`, `match_type`) per item
 - `GET /items/{item_id}/similar?limit=5`
@@ -116,6 +117,10 @@ Backend normalization:
 - `GET /dashboard/metabolism?days=7&tz_offset_minutes=0&diet_mode=` & `POST /diet/mode` & `GET /diet/pulse`
   - `/dashboard/metabolism` (**admin** scope) returns 3-ring cognitive metabolism metrics (`deep_signal`, `focus_calm`, `perspective_entropy` preserving `null` when unmeasured), 24-hour circadian buckets (`circadian_hours`), deterministic 256-d PCA semantic constellation (`constellation`), and historical serendipity gems (`serendipity`)
   - `POST /diet/mode` (**admin** scope, body `{"mode": "balanced|deep_work|exploration|detox"}`) updates the active diet prescription policy; `GET /diet/pulse` (**collector** or **admin** scope) exposes only the non-private active mode and thresholds so the browser extension Dynamic Island capsule can enforce focus drift rules without reading private records
+- `GET /nutrition/config?probe_ollama=false` & `POST /nutrition/config` & `POST /nutrition/analyze/{item_id}?force=false` & `POST /nutrition/analyze_batch`
+  - **admin**-only optional AI Nutritionist sidecar (`collector_token` receives `403`); defaults to `provider: "disabled"` (zero network requests)
+  - `POST /nutrition/config` requires `X-IDM-Confirm: update-llm-config` (`4 KiB` body cap); `ollama` strictly permits loopback URLs only; `openai_compatible` requires `allow_remote_api=true` + `https://` for non-loopback hosts and rejects private/link-local/metadata IP literals; stored API keys are masked in `GET` responses and never logged or included in `/data/backup`
+  - `POST /nutrition/analyze/{item_id}` and `POST /nutrition/analyze_batch` (`1..20` items) persist validated experimental Nutrition Facts Labels (`diet_quality`, `sodium_level`, `category`, `refined_tags`, `one_line_essence`, `digestion_tip`, `experimental: true`) in `<db>.nutrition.sqlite3`, automatically evicted on single-item delete, full clear, and replace-mode restore
 - `GET /dashboard/attention?days=7&from_ts=&to_ts=&tz_offset_minutes=`
   - aggregates `page_visits` joined with `items` over the requested window: `unique_pages`, `total_visits`, `revisit_pages`, `total_dwell_ms`, `measured_visits`, nullable `avg_dwell_ms`, `deep_visits` (`>= 120000 ms`), `skim_visits` (`< 15000 ms`), nullable `deep_visit_ratio`, `rapid_switch_pairs` (`< 20000 ms` gap), nullable `rapid_switch_ratio`, `channel_dwell_ms`, `channel_visits`, `hourly_visits`, and `top_pages`
   - `total` and `snapshot_at` stay fixed for the traversal; later inserts are outside its initial maximum ID and appear after refresh
