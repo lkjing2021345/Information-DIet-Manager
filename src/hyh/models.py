@@ -96,3 +96,20 @@ class VisitTelemetryRequest(BaseModel):
 class VisitTelemetryAck(BaseModel):
     recorded: int
     matched: bool
+
+
+class PairingRequestPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_name: str = Field(default="Chrome Extension", min_length=1, max_length=48)
+    code_challenge: str = Field(..., min_length=64, max_length=64, pattern=r"^[a-fA-F0-9]{64}$")
+
+
+class PairingClaimPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: str = Field(..., min_length=16, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    code_verifier: str = Field(..., min_length=43, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class DesktopExchangePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bootstrap_code: str = Field(..., min_length=43, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
