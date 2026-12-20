@@ -5,6 +5,7 @@
       class="curtain-backdrop"
       :class="{ 'is-light': isLightMode }"
       @click.self="$emit('close')"
+      @wheel.self.prevent
       data-testid="spotlight-backdrop"
     >
       <section
@@ -449,6 +450,9 @@ watch(
   width: 100%;
   max-height: 78dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   background: var(--curtain-bg);
   border-bottom: 1px solid var(--curtain-hairline);
   box-shadow: var(--curtain-shadow);

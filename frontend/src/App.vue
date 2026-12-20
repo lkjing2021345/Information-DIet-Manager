@@ -1488,8 +1488,10 @@ const recordTags = computed(() => [
 ].slice(0, 20))
 
 let restoreBodyScroll
-watch(drawerOpen, open => {
+const anyOverlayOpen = computed(() => drawerOpen.value || showSettings.value || showSpotlight.value)
+watch(anyOverlayOpen, open => {
   if (open) {
+    if (restoreBodyScroll) return
     const body = document.body, overflow = body.style.overflow, padding = body.style.paddingRight
     const gutter = window.innerWidth - document.documentElement.clientWidth
     if (gutter > 0) body.style.paddingRight = `${parseFloat(getComputedStyle(body).paddingRight) + gutter}px`
@@ -1611,6 +1613,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
+  restoreBodyScroll?.(); restoreBodyScroll = undefined
   api?.disconnect()
   clearInterval(timer)
   clearTimeout(liveSearchTimer)
