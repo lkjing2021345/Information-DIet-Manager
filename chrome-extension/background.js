@@ -36,9 +36,21 @@ async function notifyContent() {
 }
 async function handleMessage(message, sender) {
   if (!message || typeof message.type !== 'string') return { ok: false, reason: 'invalid_message' };
-  const contentMessage = ['CAN_COLLECT', 'INGEST_ITEM'].includes(message.type);
+  const contentMessage = ['CAN_COLLECT', 'INGEST_ITEM', 'RECORD_VISIT', 'RECORD_FEED', 'CHECK_AMBIENT_NUDGE', 'SNOOZE_AMBIENT_NUDGE'].includes(message.type);
   if (contentMessage ? !isContent(sender) : !isPopup(sender)) return { ok: false, reason: 'unauthorized' };
   await initialize();
+  if (message.type === 'RECORD_VISIT') {
+    return collector.recordVisit(message.payload);
+  }
+  if (message.type === 'RECORD_FEED') {
+    return collector.recordFeedSession(message.payload);
+  }
+  if (message.type === 'CHECK_AMBIENT_NUDGE') {
+    return collector.evaluateNudge(message.payload);
+  }
+  if (message.type === 'SNOOZE_AMBIENT_NUDGE') {
+    return collector.snoozeNudge(message.payload?.minutes);
+  }
   if (contentMessage) {
     // sender.url can remain the original document URL after history.pushState.
     // Query the browser's current top-level tab URL (host permissions cover this read).
@@ -47,7 +59,8 @@ async function handleMessage(message, sender) {
     const currentUrl = tab.url;
     const settings = await collector.settings();
     const allowed = IDMCollector.allowedUrl(currentUrl, settings);
-    if (message.type === 'CAN_COLLECT') return { ok: true, enabled: settings.enabled, allowed, minTextLength: settings.minTextLength };
+    const feedMode = Boolean(settings.enabled && !allowed && IDMCollector.isFeedTrackingAllowed(currentUrl, settings));
+    if (message.type === 'CAN_COLLECT') return { ok: true, enabled: settings.enabled, allowed, feedMode, minTextLength: settings.minTextLength };
     if (!settings.enabled || !allowed) return { ok: false, reason: settings.enabled ? 'filtered' : 'disabled' };
     // Reject stale/spoofed payloads; a content script cannot label text with another URL.
     try {
@@ -67,6 +80,16 @@ async function handleMessage(message, sender) {
     case 'FLUSH_NOW': return collector.flush({ force: true });
     case 'RETRY_BLOCKED': await collector.retryBlocked(); return collector.flush({ force: true });
     case 'CLEAR_QUEUE': return collector.clear();
+    case 'PAIRING_STATUS': return { ok: true, ...collector.pairingStatus() };
+    case 'REQUEST_PAIRING': return collector.requestPairing(message.payload?.endpoint);
+    case 'POLL_PAIRING': {
+      const res = await collector.pollPairing();
+      if (res.ok && res.status === 'approved') {
+        await ensureAlarm();
+        await notifyContent();
+      }
+      return res;
+    }
     default: return { ok: false, reason: 'invalid_message' };
   }
 }

@@ -1,40 +1,134 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>本地页面采集</title><link rel="stylesheet" href="popup.css"></head>
-<body><main class="wrap">
-  <h1>本地页面采集</h1>
-  <p class="notice">开启后读取网页地址、标题和最多 1,000 字符正文，暂存于扩展并同步到本机。请先排除邮箱、工作系统等敏感网站。</p>
-  <section class="card" aria-label="采集状态">
-    <div class="row"><span>采集与同步</span><button id="toggleBtn" disabled>加载中</button></div>
-    <div class="row"><span>待确认记录</span><strong id="queueSize">—</strong></div>
-    <div class="row"><span>需要处理</span><strong id="blockedCount">—</strong></div>
-    <div class="row"><span>容量拒收次数</span><strong id="rejectedFull">—</strong></div>
-    <div class="row"><span>最近尝试</span><strong id="lastFlushAt">—</strong></div>
-    <div class="row"><span>最近入库确认</span><strong id="lastSuccessAt">—</strong></div>
-    <p id="queueState" class="hint"></p>
-    <p id="lastError" class="hint"></p>
-  </section>
-  <section class="card" aria-label="采集设置">
-    <label for="apiToken">本机采集密钥（collector_token）</label>
-    <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="从本机密钥文件复制采集密钥">
-    <p class="hint">只填写采集密钥。它保存在扩展的受限存储中，不授予读取、删除或恢复数据的权限。</p>
-    <label for="endpoint">本机接口地址</label>
-    <input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/collect">
-    <p class="hint">只允许本机 /collect；修改后，现有队列也将发送到新地址。</p>
-    <label for="flushIntervalMinutes">同步间隔（1–30 分钟）</label>
-    <input id="flushIntervalMinutes" type="number" min="1" max="30">
-    <label for="minTextLength">最小正文长度（20–500 字符）</label>
-    <input id="minTextLength" type="number" min="20" max="500">
-    <label for="blockedDomains">排除域名（每行一个，含子域名）</label>
-    <textarea id="blockedDomains" rows="3" placeholder="mail.example.com"></textarea>
-    <p class="hint">回环地址和无痕页面不采集；排除域名不会删除之前的队列或已保存记录。</p>
-    <button id="saveBtn">保存配置</button>
-  </section>
-  <section class="card" aria-label="队列操作">
-    <button id="flushBtn">立即同步</button>
-    <button id="retryBtn">重试需要处理的记录</button>
-    <button id="clearBtn" class="danger">清空待确认队列</button>
-    <p class="hint">按页面地址去重；确认“已存在”不会更新旧正文，也不代表新增一次访问。暂停或清空无法撤回服务器已经收到的请求。</p>
-    <div id="result" class="result" role="status" aria-live="polite"></div>
-  </section>
-</main><script src="popup.js"></script></body></html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Information Diet Manager · 随身信息饮食表</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="top-bar">
+      <div class="brand">
+        <span id="statusOrb" class="orb"></span>
+        <div>
+          <h1>信息饮食管家</h1>
+          <span class="sub">随身信息饮食表 · 本地零上云</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="openStudioBtn" type="button" class="studio-btn" title="打开本地信息饮食工作台">工作台 ↗</button>
+        <button id="toggleBtn" type="button" class="pill-toggle" disabled>加载中</button>
+      </div>
+    </header>
+
+    <section id="activeSiteCard" class="card site-card" aria-label="当前网页食材状态">
+      <div class="site-head">
+        <div class="site-meta">
+          <span class="eyebrow">当前浏览站点</span>
+          <strong id="activeSiteHost" class="site-host">正在识别标签页…</strong>
+        </div>
+        <button id="toggleSiteBlockBtn" type="button" class="site-action-btn" hidden>不记录此站</button>
+      </div>
+      <div class="site-status-row">
+        <span id="activeSiteBadge" class="site-badge is-muted">待识别</span>
+        <span id="activeSiteDesc" class="site-desc">仅向本机回环同步标题、摘要与阅读深度</span>
+      </div>
+    </section>
+
+    <section class="card diet-card" aria-label="随身食谱与同步状态">
+      <div class="section-head">
+        <span class="section-title">当前食谱节律</span>
+        <span id="dietModeHint" class="section-sub">跟随本地工作台联动</span>
+      </div>
+      <div id="dietModeBar" class="mode-bar" role="radiogroup" aria-label="随身信息食谱模式">
+        <button type="button" class="mode-pill is-active" data-mode="sync">跟随</button>
+        <button type="button" class="mode-pill" data-mode="balanced">均衡</button>
+        <button type="button" class="mode-pill" data-mode="deep_work">原切深读</button>
+        <button type="button" class="mode-pill" data-mode="exploration">漫游</button>
+        <button type="button" class="mode-pill" data-mode="detox">低钠清淡</button>
+      </div>
+
+      <div class="pulse-strip">
+        <div class="pulse-cell">
+          <span class="pulse-label">累计入库</span>
+          <strong id="ackCount">0</strong>
+        </div>
+        <div class="pulse-cell">
+          <span class="pulse-label">待同步</span>
+          <strong id="queueSize">0</strong>
+        </div>
+        <div class="pulse-cell">
+          <span class="pulse-label">异常滞留</span>
+          <strong id="blockedCount">0</strong>
+        </div>
+      </div>
+
+      <p id="queueState" class="hint status-line"></p>
+      <p id="lastError" class="hint error-hint"></p>
+
+      <div class="queue-actions">
+        <button id="flushBtn" type="button" class="compact-btn primary-tint">立即同步</button>
+        <button id="retryBtn" type="button" class="compact-btn ghost">重试异常</button>
+        <button id="clearBtn" type="button" class="compact-btn danger">清空队列</button>
+      </div>
+      <div id="result" class="result" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="card settings-card" aria-label="净菜规则与本机配对">
+      <div class="section-head">
+        <span class="section-title">净菜过滤与本机连接</span>
+        <span id="pairBadge" class="pair-badge">待配对</span>
+      </div>
+
+      <label class="check-row" for="smartFilter">
+        <div class="check-copy">
+          <span class="check-title">净菜过滤（自动免录噪音页）</span>
+          <span class="check-sub">跳过搜索引擎结果页、登录结算页与纯推荐流首页</span>
+        </div>
+        <input id="smartFilter" type="checkbox" checked>
+      </label>
+
+      <label class="check-row" for="ambientNudge">
+        <div class="check-copy">
+          <span class="check-title">网页端饮食节律轻提醒</span>
+          <span class="check-sub">连续短促快刷或偏离食谱时浮现灵动胶囊</span>
+        </div>
+        <input id="ambientNudge" type="checkbox" checked>
+      </label>
+
+      <button id="pairBtn" type="button" class="accent-btn">一键握手配对本机工作台</button>
+      <p id="pairHint" class="hint accent-hint"></p>
+
+      <div class="field-stack">
+        <div>
+          <label for="apiToken">采集密钥（只写凭证 collector_token）</label>
+          <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="点击上方一键配对，或粘贴采集密钥">
+        </div>
+        <div>
+          <label for="endpoint">本机回环接口</label>
+          <input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/collect">
+        </div>
+        <div class="grid-2">
+          <div>
+            <label for="flushIntervalMinutes">同步间隔（1–30m）</label>
+            <input id="flushIntervalMinutes" type="number" min="1" max="30">
+          </div>
+          <div>
+            <label for="minTextLength">起收正文（20–500字）</label>
+            <input id="minTextLength" type="number" min="20" max="500">
+          </div>
+        </div>
+        <div>
+          <label for="blockedDomains">不记录域名（每行一个，含子域名）</label>
+          <textarea id="blockedDomains" rows="2" placeholder="mail.example.com"></textarea>
+        </div>
+      </div>
+
+      <button id="saveBtn" type="button" class="save-btn">保存配置</button>
+    </section>
+  </main>
+  <script src="collector-core.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

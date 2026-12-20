@@ -274,6 +274,10 @@ class ModelBackend:
             return None
 
         try:
+            onnx_sent = getattr(self.analyzer, "_onnx_sentiment", None)
+            if onnx_sent is not None:
+                pred_lbl, _conf, _dist = onnx_sent.predict_batch([str(text)])[0]
+                return pred_lbl
             if self.analyzer.use_bert and self.analyzer.bert_model is not None:
                 logger.info("predict_by_model: 当前使用 BERT 进行预测")
                 return self.predict_by_bert(text)
@@ -838,9 +842,31 @@ class SentimentAnalyzer:
             logger.error("传入文本为空，无法进行预测")
             return None
 
+        onnx_sent = getattr(self, "_onnx_sentiment", None)
         result = self.predict_by_cntext(text)
 
         if not result.get('sentiment_valid', False):
+            if use_custom_model and onnx_sent is not None:
+                lbl, conf, dist = onnx_sent.predict_batch([str(text)])[0]
+                norm_lbl = str(lbl).strip().capitalize()
+                if norm_lbl not in {'Positive', 'Neutral', 'Negative'}:
+                    norm_lbl = 'Neutral'
+                p_pos = float(dist.get('Positive', dist.get('positive', 0.0)))
+                p_neg = float(dist.get('Negative', dist.get('negative', 0.0)))
+                out: Dict[str, Any] = {
+                    'sentiment': norm_lbl,
+                    'polarity': round(max(-1.0, min(1.0, p_pos - p_neg)), 6),
+                    'pos_count': 0,
+                    'neg_count': 0,
+                    'confidence': round(float(conf), 6),
+                    'sentiment_valid': True,
+                }
+                if include_words:
+                    out['pos_words'] = []
+                    out['neg_words'] = []
+                if include_emotions:
+                    out['emotions'] = {}
+                return out
             return self._empty_result()
 
         sentiment = result['sentiment']
@@ -868,7 +894,11 @@ class SentimentAnalyzer:
             emotions=result.get('emotions') if 'emotions' in result else None,
         )
 
-        has_custom_model = (self.model is not None) or (self.use_bert and self.bert_model is not None)
+        has_custom_model = (
+            (self.model is not None)
+            or (self.use_bert and self.bert_model is not None)
+            or (getattr(self, "_onnx_sentiment", None) is not None)
+        )
         if use_custom_model and has_custom_model:
             # 词典结果与模型结果同时可用时，用模型结果辅助修正并调整置信度。
             model_sentiment = self.predict_by_model(text)
@@ -1169,6 +1199,31 @@ class SentimentAnalyzer:
         """
         try:
             path_obj = Path(path)
+            has_onnx = (
+                (path_obj.is_file() and path_obj.suffix.lower() == '.onnx')
+                or (
+                    path_obj.is_dir()
+                    and any(
+                        (path_obj / candidate).is_file()
+                        for candidate in ('model_quantized.onnx', 'model_int8.onnx', 'model.onnx')
+                    )
+                )
+            )
+            if has_onnx:
+                import importlib.util as _ilu
+
+                li_path = Path(__file__).resolve().parents[3] / 'hyh' / 'local_inference.py'
+                spec = _ilu.spec_from_file_location('_idm_local_inference_sent', li_path)
+                if spec is None or spec.loader is None:
+                    return False
+                li_mod = _ilu.module_from_spec(spec)
+                spec.loader.exec_module(li_mod)
+                self._onnx_sentiment = li_mod.OnnxSequenceClassifier(
+                    path_obj,
+                    default_id2label={0: 'Negative', 1: 'Neutral', 2: 'Positive'},
+                    max_length=128,
+                )
+                return True
 
             # 检查是否是 BERT 模型目录
             if path_obj.is_dir() and (path_obj / 'config.json').exists():
