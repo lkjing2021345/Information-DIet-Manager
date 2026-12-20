@@ -5,7 +5,7 @@ import {
   librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
   formatDwellDuration, attentionSummary, rankedSearchResults, similarItemsList,
   inferenceEngineStatus, reindexAcknowledgement, pendingPairingsList,
-  isMediaConsumptionUrl, classifyDigestionTier,
+  cognitiveMetabolismSnapshot, isMediaConsumptionUrl, classifyDigestionTier,
 } from '../src/dashboard-data.js'
 
 const day = (date, values = {}) => ({ date, count: 5, repeat_ratio: 0, positive_ratio: 1, negative_ratio: 0, neutral_ratio: 0, ...values })
@@ -231,4 +231,51 @@ test('dual-modal digestion classifier distinguishes video/podcast watch pages fr
     classifyDigestionTier({ url: 'https://arxiv.org/html/2604.0001', dwellMs: 360_000, scrollPct: 52 }),
     'deep'
   )
+  // Human digestion_override promotes unfinished article to 'deep' or dismisses it to 'steady'
+  assert.equal(
+    classifyDigestionTier({ url: 'https://zhuanlan.zhihu.com/p/123456', dwellMs: 90_000, scrollPct: 45, digestionOverride: 'deep' }),
+    'deep'
+  )
+  assert.equal(
+    classifyDigestionTier({ url: 'https://zhuanlan.zhihu.com/p/123456', dwellMs: 90_000, scrollPct: 45, digestionOverride: 'dismissed' }),
+    'steady'
+  )
+})
+
+test('cognitiveMetabolismSnapshot preserves dual-ledger feed_snacking and window_delta honestly', () => {
+  const snap = cognitiveMetabolismSnapshot({
+    generated_at: 1700000000000,
+    window_days: 7,
+    diet_mode: { mode: 'deep_work' },
+    rings: {
+      deep_signal: { score: 74.24, target: 50 },
+      focus_calm: { score: 81.5, target: 80 },
+      perspective_entropy: { score: null, target: 40 },
+    },
+    circadian_hours: Array.from({ length: 24 }, (_, hour) => ({
+      hour, item_count: 0, visit_count: 0, dwell_ms: 0, deep_dwell_ms: 0, feed_dwell_ms: hour === 22 ? 240000 : 0,
+    })),
+    constellation: { dim: 256, node_count: 5, edge_count: 3, cross_domain_bridges: 1, nodes: [], edges: [] },
+    serendipity: [],
+    feed_snacking: {
+      total_dwell_ms: 240000,
+      session_count: 2,
+      scroll_bursts: 14,
+      top_hosts: [{ host: 'weibo.com', dwell_ms: 240000, session_count: 2 }],
+    },
+    window_delta: {
+      has_baseline: true,
+      deep_pct_delta: 12.4,
+      focus_calm_delta: -3.2,
+      feed_dwell_delta_ms: -60000,
+      prev_measured_visits: 9,
+    },
+  })
+  assert.equal(snap.rings.deep_signal.score, 74.2)
+  assert.equal(snap.rings.perspective_entropy.score, null)
+  assert.equal(snap.feed_snacking.total_dwell_ms, 240000)
+  assert.equal(snap.feed_snacking.top_hosts[0].host, 'weibo.com')
+  assert.equal(snap.window_delta.has_baseline, true)
+  assert.equal(snap.window_delta.deep_pct_delta, 12.4)
+  assert.equal(snap.window_delta.focus_calm_delta, -3.2)
 })
