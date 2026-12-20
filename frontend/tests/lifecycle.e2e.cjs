@@ -32,7 +32,7 @@ const ui = http.createServer((request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
   const filename = path.resolve(dist, '.' + decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
   if (!filename.startsWith(dist + path.sep) || !fs.existsSync(filename) || !fs.statSync(filename).isFile()) { response.writeHead(404); response.end(); return; }
-  response.setHeader('Content-Type', filename.endsWith('.js') ? 'text/javascript' : filename.endsWith('.css') ? 'text/css' : filename.endsWith('.svg') ? 'image/svg+xml' : 'text/html');
+  response.setHeader('Content-Type', filename.endsWith('.js') ? 'text/javascript' : filename.endsWith('.css') ? 'text/css' : filename.endsWith('.svg') ? 'image/svg+xml' : filename.endsWith('.ico') ? 'image/x-icon' : 'text/html');
   response.end(fs.readFileSync(filename));
 });
 function command(args, options, executable = process.execPath) {
@@ -161,11 +161,20 @@ async function run() {
 
   assert.equal(await settingsPanel.getByTestId('disconnect').isVisible(), true);
   await showSettings('vault');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).overflow), 'hidden', 'Preferences modal locks background body scroll');
+  const prefScroll = settingsPanel.getByTestId('pref-scroll-area');
+  const prefMetrics = await prefScroll.evaluate(el => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }));
+  assert.ok(prefMetrics.scrollHeight > prefMetrics.clientHeight, 'Preferences Data Vault pane has independent vertical overflow');
+  await prefScroll.hover({ position: { x: 120, y: 140 } });
+  await page.mouse.wheel(0, 360);
+  await until(async () => (await prefScroll.evaluate(el => el.scrollTop)) > 60, 'Mouse wheel scrolls Preferences pane independently');
+  assert.equal(await page.evaluate(() => window.scrollY), 0, 'Scrolling inside Preferences modal leaves background window still');
   const vaultControls = ['backup', 'restore-file', 'restore', 'delete-all', 'refresh-records', 'delete-record-id', 'delete-record'];
   for (const control of vaultControls) {
     assert.equal(await settingsPanel.getByTestId(control).isVisible(), true, `Vault control ${control} visible in Data Vault tab`);
   }
   await hideSettings();
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.body).overflow), 'hidden', 'Closing Preferences modal restores body scroll');
   for (const control of ['disconnect', ...vaultControls]) {
     assert.equal(await page.getByTestId(control).isVisible(), false);
   }
@@ -786,9 +795,21 @@ async function run() {
     await drawer.getByTestId('nutrition-trigger').first().click();
     await until(async () => (await drawer.getByTestId('nutrition-facts-card').textContent()).includes('系统梳理了零拷贝'), 'Nutrition Facts Card rendered in drawer');
     await page.screenshot({ path: path.join(artifacts, 'nutrition-drawer.png') });
-    await page.getByTestId('drawer-close').click();
+
+    // Verify Taste Curation Closed-Loop (Starred Gem + Priority-0 Category Override + Focus Trap Contract)
+    await drawer.getByTestId('star-item-btn').first().click();
+    await until(async () => await drawer.getByTestId('drawer-lens-starred').count() === 1
+      && (await drawer.getByTestId('drawer-lens-starred').textContent()).includes('1'), 'Starred gem lens appears with count 1');
+    await drawer.getByTestId('curate-item-toggle').first().click();
+    await drawer.getByTestId('curation-panel').waitFor({ state: 'visible' });
+    await drawer.getByTestId('curate-cat-Entertainment').click();
+    await until(async () => await drawer.getByTestId('curated-cat-badge').count() === 1, 'Priority-0 curated category badge rendered');
+    await page.getByTestId('drawer-close').focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await drawer.getByTestId('record-row').locator('a').last().evaluate(el => document.activeElement === el), true, 'Inline curation controls preserve Shift+Tab focus-trap contract');
+    await drawer.getByTestId('drawer-close').click();
     await drawer.waitFor({ state: 'hidden' });
-    pass('Optional local Ollama AI Nutritionist enriches records and unfolds Nutrition Facts Card in drawer');
+    pass('Optional local Ollama AI Nutritionist and Taste Curation closed-loop (star + category override + focus trap) succeed');
   } finally {
     await close(ollamaStub);
   }
@@ -819,6 +840,16 @@ async function run() {
   assert.equal(claimed.collector_token, collector);
 
   await showSettings('vault');
+  await page.getByTestId('export-view').selectOption('curated');
+  await page.getByTestId('export-format').selectOption('jsonl');
+  const curatedDownloadPromise = page.waitForEvent('download');
+  await page.getByTestId('export-download').click();
+  const curatedDownload = await curatedDownloadPromise, curatedJsonlPath = path.join(temp, 'curated.jsonl');
+  await curatedDownload.saveAs(curatedJsonlPath);
+  const curatedJsonl = fs.readFileSync(curatedJsonlPath, 'utf8');
+  assert.ok(curatedJsonl.includes('"label": "Entertainment"') || curatedJsonl.includes('"label":"Entertainment"'), 'Gold-standard curated training export contains overridden category');
+  await until(async () => !(await page.getByTestId('export-download').isDisabled()), 'curated export settled');
+
   await page.getByTestId('export-view').selectOption('analysis');
   await page.getByTestId('export-format').selectOption('csv');
   const exportDownloadPromise = page.waitForEvent('download');
