@@ -709,6 +709,29 @@ async function run() {
   await until(async () => (await page.getByTestId('inference-status').textContent()).includes('hybrid-concept-v2'), 'inference status loaded');
   await page.getByTestId('reindex-embeddings').click();
   await until(async () => (await page.getByTestId('data-result').textContent()).includes('256d'), 'embeddings reindex completed');
+  const extOrigin = 'chrome-extension://' + 'a'.repeat(32);
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = require('node:crypto').createHash('sha256').update(verifier).digest('hex');
+  const pairReqRes = await fetch(api + '/pair/request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: extOrigin },
+    body: JSON.stringify({ client_name: 'E2E Chrome Extension', code_challenge: challenge }),
+  });
+  assert.equal(pairReqRes.status, 200);
+  const pairTicket = await pairReqRes.json();
+  await page.getByTestId('check-pairings').click();
+  await until(async () => (await page.getByTestId('pending-pairings').textContent()).includes(pairTicket.verification_code), 'pending pairing shown in settings');
+  await page.getByTestId('approve-pairing-' + pairTicket.request_id).click();
+  await until(async () => !(await page.getByTestId('pending-pairings').textContent()).includes(pairTicket.verification_code), 'pairing approved and removed from pending list');
+  const claimRes = await fetch(api + '/pair/claim', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: extOrigin },
+    body: JSON.stringify({ request_id: pairTicket.request_id, code_verifier: verifier }),
+  });
+  assert.equal(claimRes.status, 200);
+  const claimed = await claimRes.json();
+  assert.equal(claimed.status, 'approved');
+  assert.equal(claimed.collector_token, collector);
   await page.getByTestId('load-history').click();
   await until(async () => (await page.getByTestId('analysis-history').textContent()).includes('#'), 'analysis history loaded');
   await page.getByTestId('export-view').selectOption('analysis');
