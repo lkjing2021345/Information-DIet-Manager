@@ -18,6 +18,7 @@ from .models import IngestItem, MAX_INGEST_TS
 from .owned_work import run_owned_sync
 from .llm_nutrition import evict_item_nutrition, remove_nutrition_sidecar
 from .search_engine import evict_item_from_search_index, remove_search_index
+from .taste_curation import evict_item_curation, remove_curation_sidecar
 from .utils import normalize_url, sanitize_ingest_url, sha256_hex
 
 MAX_BACKUP_RECORDS = 10000
@@ -235,6 +236,7 @@ def _delete_item_sync(item_id: int):
         new_max_id=new_max_id,
     )
     evict_item_nutrition(db.DB_PATH, item_id=item_id)
+    evict_item_curation(db.DB_PATH, item_id=item_id)
     _checkpoint_wal_after_delete()
     return {"deleted": 1, "analysis_cleared": True}
 
@@ -246,6 +248,7 @@ def _delete_all_sync():
         clear_all(conn)
     remove_search_index(db.DB_PATH)
     remove_nutrition_sidecar(db.DB_PATH)
+    remove_curation_sidecar(db.DB_PATH)
     _checkpoint_wal_after_delete()
     return {"deleted": count, "analysis_cleared": True}
 
@@ -312,6 +315,7 @@ def install_data_routes(app, insert_items):
             if mode == "replace":
                 remove_search_index(db.DB_PATH)
                 remove_nutrition_sidecar(db.DB_PATH)
+                remove_curation_sidecar(db.DB_PATH)
                 _checkpoint_wal_after_delete()
                 return {"restored": inserted, "analysis_cleared": True}
             return {
