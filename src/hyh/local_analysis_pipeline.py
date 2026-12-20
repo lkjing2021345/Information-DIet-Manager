@@ -324,6 +324,76 @@ def _load_optional_onnx_classifier(
     return None
 
 
+_CANONICAL_CATEGORY_KEYS = {
+    "news": "news",
+    "entertainment": "entertainment",
+    "learning": "learning",
+    "social": "social",
+    "shopping": "shopping",
+    "tools": "tools",
+    "other": "other",
+    "ent": "entertainment",
+    "edu": "learning",
+    "soc": "social",
+}
+
+
+def classify_items_categories(rows: Sequence[Dict[str, Any]], *, db_path: Path) -> List[str]:
+    """Classify item rows into the 7 canonical lowercase dashboard category keys."""
+    if not rows:
+        return []
+    try:
+        cls_onnx = _load_optional_onnx_classifier(
+            "IDM_CLASSIFIER_MODEL_PATH",
+            "classifier",
+            {
+                0: "News",
+                1: "Entertainment",
+                2: "Learning",
+                3: "Social",
+                4: "Shopping",
+                5: "Tools",
+                6: "Other",
+            },
+            db_path,
+        )
+    except Exception:
+        cls_onnx = None
+
+    results: List[str] = []
+    unmatched_indices: List[int] = []
+    unmatched_inputs: List[str] = []
+
+    for idx, r in enumerate(rows):
+        title = str(r.get("title") or "")
+        raw_text = r.get("text")
+        text = str(raw_text) if raw_text is not None else title
+        analysis_text = text if text.strip() else title
+        url = str(r.get("url") or "")
+        channel = str(r.get("channel") or "other")
+
+        rule_cat = _classify_by_rules(url, title, analysis_text)
+        if rule_cat is None and cls_onnx is not None:
+            unmatched_indices.append(idx)
+            unmatched_inputs.append(
+                f"标题: {title.strip()} [SEP] URL: {url.strip()}" if url.strip() else title.strip()
+            )
+        fallback_cat = rule_cat or _CHANNEL_CATEGORY_FALLBACK.get(channel.strip().lower(), "Other")
+        results.append(_CANONICAL_CATEGORY_KEYS.get(fallback_cat.strip().lower(), "other"))
+
+    if cls_onnx is not None and unmatched_indices:
+        try:
+            preds = cls_onnx.predict_batch(unmatched_inputs)
+            for row_idx, (pred_label, _pred_conf, _dist) in zip(unmatched_indices, preds):
+                results[row_idx] = _CANONICAL_CATEGORY_KEYS.get(
+                    str(pred_label or "").strip().lower(), "other"
+                )
+        except Exception:
+            pass
+
+    return results
+
+
 def execute_local_lightweight_pipeline(
     rows: Sequence[Dict[str, Any]], *, db_path: Path
 ) -> Dict[str, Any]:

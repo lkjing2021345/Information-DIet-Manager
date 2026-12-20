@@ -145,6 +145,19 @@ def test_metabolism_rings_pca_constellation_and_serendipity_end_to_end(isolated_
     for node in const["nodes"]:
         assert -1.0 <= node["x"] <= 1.0
         assert -1.0 <= node["y"] <= 1.0
+        assert node["category"] in {
+            "learning",
+            "news",
+            "tools",
+            "social",
+            "entertainment",
+            "shopping",
+            "other",
+        }
+    node_cats = {node["url"]: node["category"] for node in const["nodes"]}
+    assert node_cats["https://arxiv.org/abs/neural-attention"] == "learning"
+    assert node_cats["https://economist.example/macro-policy"] == "news"
+    assert node_cats["https://video.example/short-meme"] == "entertainment"
     assert const["edge_count"] >= 1
 
     # Serendipity Resurfacing: recent Chinese DB article (index 4) awakens older English SQLite WAL article (index 0)

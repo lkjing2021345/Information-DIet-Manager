@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .local_analysis_pipeline import classify_items_categories
+
 try:
     import numpy as _np
 except Exception:  # pragma: no cover
@@ -301,7 +303,7 @@ def compute_cognitive_metabolism(
     window_rows = conn.execute(
         """
         SELECT
-            i.id, i.url, i.title, i.ts, i.channel,
+            i.id, i.url, i.title, SUBSTR(COALESCE(i.text, ''), 1, 1200) AS text_head, i.ts, i.channel,
             e.dim, e.vector,
             COALESCE(v.dwell_sum, 0) AS dwell_ms,
             v.max_scroll AS scroll_pct
@@ -341,6 +343,7 @@ def compute_cognitive_metabolism(
             "id": int(row["id"]),
             "url": row["url"],
             "title": row["title"] or "",
+            "text": row["text_head"] or "",
             "domain": _hostname(row["url"]),
             "channel": ch,
             "ts": row["ts"],
@@ -383,13 +386,16 @@ def compute_cognitive_metabolism(
 
         perspective_entropy_pct = round(min(100.0, (0.76 * angular_diversity + 0.24 * norm_shannon) * 100.0), 1)
 
-    # 4. Build 256-d Semantic Constellation (up to 84 stars for crisp visual density)
-    galaxy_items = embedded_items[:84]
+    # 4. Build 256-d Semantic Constellation (up to 120 stars for crisp visual density & full category coverage)
+    galaxy_items = embedded_items[:120]
     constellation_nodes: list[dict[str, Any]] = []
     constellation_edges: list[dict[str, Any]] = []
     cross_domain_bridges = 0
 
     if len(galaxy_items) >= 3 and target_dim:
+        galaxy_categories = classify_items_categories(galaxy_items, db_path=db_path)
+        for it, cat_key in zip(galaxy_items, galaxy_categories):
+            it["category"] = cat_key
         coords = _project_pca_2d([it["vec"] for it in galaxy_items])
         for it, (x, y) in zip(galaxy_items, coords):
             constellation_nodes.append({
@@ -398,6 +404,7 @@ def compute_cognitive_metabolism(
                 "url": it["url"],
                 "domain": it["domain"],
                 "channel": it["channel"],
+                "category": it["category"],
                 "ts": it["ts"],
                 "x": x,
                 "y": y,
@@ -405,7 +412,7 @@ def compute_cognitive_metabolism(
                 "scroll_pct": it["scroll_pct"],
             })
 
-        # Pairwise cosine edges (84x84 is tiny: < 0.3ms in NumPy)
+        # Pairwise cosine edges (120x120 is tiny: < 0.4ms in NumPy)
         g_len = len(galaxy_items)
         candidate_edges: list[tuple[float, int, int, bool]] = []
         if _np is not None:
@@ -426,7 +433,8 @@ def compute_cognitive_metabolism(
                 for s_val, j in row_sims[:2]:
                     a, b = (i, j) if i < j else (j, i)
                     is_bridge = (
-                        galaxy_items[a]["channel"] != galaxy_items[b]["channel"]
+                        galaxy_items[a]["category"] != galaxy_items[b]["category"]
+                        or galaxy_items[a]["channel"] != galaxy_items[b]["channel"]
                         or (
                             bool(galaxy_items[a]["domain"])
                             and bool(galaxy_items[b]["domain"])
@@ -448,7 +456,10 @@ def compute_cognitive_metabolism(
                 row_sims.sort(reverse=True)
                 for s_val, j in row_sims[:2]:
                     a, b = (i, j) if i < j else (j, i)
-                    is_bridge = galaxy_items[a]["channel"] != galaxy_items[b]["channel"]
+                    is_bridge = (
+                        galaxy_items[a]["category"] != galaxy_items[b]["category"]
+                        or galaxy_items[a]["channel"] != galaxy_items[b]["channel"]
+                    )
                     candidate_edges.append((s_val, a, b, is_bridge))
 
         seen_pairs: set[tuple[int, int]] = set()
