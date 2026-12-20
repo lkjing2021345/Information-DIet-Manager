@@ -1,6 +1,12 @@
 <template>
   <transition name="pref-fade">
-    <div v-if="open" class="pref-backdrop" @click.self="$emit('close')" data-testid="pref-backdrop">
+    <div
+      v-if="open"
+      class="pref-backdrop"
+      @click.self="$emit('close')"
+      @wheel.self.prevent
+      data-testid="pref-backdrop"
+    >
       <div
         ref="modalRef"
         id="ui-settings"
@@ -104,7 +110,7 @@
             </button>
           </header>
 
-          <div class="pref-scroll-area">
+          <div ref="scrollAreaRef" class="pref-scroll-area" data-testid="pref-scroll-area">
             <!-- TAB 1: CONNECTION & PKCE PAIRING -->
             <section v-show="activeTab === 'connection'" class="pref-pane" :aria-label="t.connection">
               <div class="pane-section">
@@ -753,6 +759,7 @@ defineEmits([
 ])
 
 const modalRef = ref(null)
+const scrollAreaRef = ref(null)
 const accentPresets = ACCENT_PRESETS
 const defaultFont = DEFAULT_FONT
 const formatDwell = ms => formatDwellDuration(ms)
@@ -796,10 +803,18 @@ const currentHeading = computed(() => {
 })
 
 watch(
+  () => props.activeTab,
+  () => {
+    if (scrollAreaRef.value) scrollAreaRef.value.scrollTop = 0
+  }
+)
+
+watch(
   () => props.open,
   async isOpen => {
     if (isOpen) {
       await nextTick()
+      if (scrollAreaRef.value) scrollAreaRef.value.scrollTop = 0
       modalRef.value?.focus()
     }
   }
@@ -816,17 +831,19 @@ watch(
   align-items: center;
   justify-content: center;
   padding: 20px;
+  overscroll-behavior: contain;
 }
 
 .preferences-modal {
   width: min(780px, 94vw);
-  height: auto;
-  min-height: 360px;
-  max-height: min(640px, 86dvh);
+  height: min(640px, 86dvh);
+  min-height: min(360px, 86dvh);
+  max-height: 86dvh;
   background: var(--glass-bg-elevated);
   box-shadow: var(--glass-inner-bevel), var(--glass-shadow);
   display: grid;
   grid-template-columns: 204px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
   outline: none;
 }
@@ -838,6 +855,9 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .pref-brand {
@@ -937,9 +957,12 @@ watch(
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .pref-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -959,12 +982,35 @@ watch(
 }
 
 .pref-scroll-area {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px 24px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-tertiary) 45%, transparent) transparent;
+  padding: 20px 20px 28px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+.pref-scroll-area::-webkit-scrollbar {
+  width: 8px;
+}
+.pref-scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 6px 0;
+}
+.pref-scroll-area::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-tertiary) 42%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.pref-scroll-area::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--primary-color) 65%, var(--text-secondary));
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 .pref-pane,
@@ -1258,6 +1304,8 @@ watch(
 @media (max-width: 720px) {
   .preferences-modal {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: min(680px, 88dvh);
     max-height: 88dvh;
   }
   .pref-sidebar {
