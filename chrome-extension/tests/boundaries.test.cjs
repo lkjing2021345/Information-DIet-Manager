@@ -33,7 +33,7 @@ test('worker storage is trusted-only; content gets policy but cannot read/contro
     assert.equal((await w.send({ type }, w.content)).reason, 'unauthorized');
   }
   const policy = await w.send({ type: 'CAN_COLLECT' }, w.content);
-  assert.deepEqual(Object.keys(policy).sort(), ['allowed', 'enabled', 'minTextLength', 'ok']);
+  assert.deepEqual(Object.keys(policy).sort(), ['allowed', 'enabled', 'feedMode', 'minTextLength', 'ok']);
 });
 test('foreign sender, subframe and incognito cannot ingest', async () => {
   const w = await worker();
@@ -323,4 +323,62 @@ test('content script extracts clean synopsis and creator on video watch pages in
   assert.equal(ingest.payload.text.includes('无关推荐流噪音'), false);
   assert.equal(ingest.payload.text.includes('中红外波段制冷'), true);
   assert.deepEqual([...ingest.payload.tags], ['天文科普', '天体物理']);
+});
+
+test('content script in feedMode never clones or scrapes DOM text and reports foreground rhythm via RECORD_FEED', async () => {
+  let now = 500000, nextId = 0, clonedCount = 0;
+  let onVisChange = null, onScroll = null;
+  const timers = new Map(), requests = [];
+  const location = { href: 'https://www.weibo.com/' };
+  const win = {
+    scrollY: 0,
+    innerHeight: 900,
+    addEventListener: (ev, fn) => { if (ev === 'scroll') onScroll = fn; },
+  };
+  const document = {
+    visibilityState: 'visible',
+    title: '微博 – 随时随地发现新鲜事',
+    documentElement: { lang: 'zh-CN', scrollHeight: 5000 },
+    querySelector: () => { throw new Error('must not inspect DOM in feedMode'); },
+    cloneNode: () => { clonedCount++; throw new Error('must not clone DOM in feedMode'); },
+    addEventListener: (ev, fn) => { if (ev === 'visibilitychange') onVisChange = fn; },
+  };
+  const chrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: (msg, cb) => {
+        requests.push(msg);
+        cb(msg.type === 'CAN_COLLECT'
+          ? { ok: true, enabled: true, allowed: false, feedMode: true, minTextLength: 80 }
+          : { ok: true, reason: 'recorded' });
+      },
+    },
+  };
+  class Clock extends Date { static now() { return now; } }
+  vm.runInNewContext(source('content.js'), {
+    chrome, location, document, navigator: { language: 'zh-CN' }, Date: Clock, URL,
+    window: win,
+    MutationObserver: class { observe() {} },
+    setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id), setInterval() {},
+  });
+  now += 301;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+
+  // Simulate 2 vertical scroll bursts + 45s foreground browsing, then hide tab
+  win.scrollY = 520; onScroll();
+  win.scrollY = 1100; onScroll();
+  now += 45000;
+  document.visibilityState = 'hidden';
+  onVisChange();
+  await tick();
+
+  assert.equal(clonedCount, 0);
+  assert.equal(requests.some(r => r.type === 'INGEST_ITEM'), false);
+  const feedMsg = requests.find(r => r.type === 'RECORD_FEED');
+  assert.ok(feedMsg);
+  assert.equal(feedMsg.payload.channel, 'soc');
+  assert.equal(feedMsg.payload.activeDwellMs, 45000);
+  assert.equal(feedMsg.payload.scrollBursts, 2);
 });

@@ -3,6 +3,8 @@
   let lastAcknowledged = '', acknowledgedUrl = '', acknowledgedTs = 0;
   let visibleSince = 0, accumulatedDwellMs = 0, maxScrollPct = null;
   let lastFlushedDwellMs = 0, lastFlushedScrollPct = null, lastFlushedAt = 0;
+  let feedUrl = '', feedStartedAt = 0, feedVisibleSince = 0, feedDwellMs = 0;
+  let feedScrollBursts = 0, feedLastBurstY = 0, feedLastFlushedDwellMs = 0, feedLastFlushedAt = 0, feedNudged = false;
   let busy = false, pending = false, timer = null, firstScheduled = 0;
   let lastAttempt = 0, retryDelay = 5000, observedUrl = location.href;
   let capsuleHost = null, capsuleTimer = null, dismissedForUrl = '';
@@ -194,7 +196,16 @@
     return Math.min(100, Math.max(0, Math.round(((sy + vh) / sh) * 100)));
   }
   function updateScrollDepth() {
-    if (!acknowledgedUrl || cleanUrl(location.href) !== acknowledgedUrl) return;
+    const cleanHref = cleanUrl(location.href);
+    if (feedUrl && cleanHref === feedUrl) {
+      const sy = Number(window.scrollY || 0);
+      if (Math.abs(sy - feedLastBurstY) >= 420) {
+        feedScrollBursts++;
+        feedLastBurstY = sy;
+      }
+      return;
+    }
+    if (!acknowledgedUrl || cleanHref !== acknowledgedUrl) return;
     const pct = currentScrollPct();
     if (pct !== null) maxScrollPct = maxScrollPct === null ? pct : Math.max(maxScrollPct, pct);
   }
@@ -218,10 +229,12 @@
       exploration: '风味漫游食谱',
       balanced: '均衡膳食食谱',
     };
-    const copyText = nudge.kind === 'diet_drift'
-      ? `饮食节律提醒 · 当前为「${modeNames[nudge.mode] || '原切深读食谱'}」，留意短促碎片零食摄入`
-      : `细嚼慢咽提醒 · 近 10 分钟连续快刷 ${nudge.count || 4} 页，不妨放慢节奏`;
-    const orbColor = nudge.kind === 'diet_drift' ? '#38bdf8' : '#fbbf24';
+    const copyText = nudge.kind === 'feed_snacking'
+      ? `瀑布流零嘴提醒 · 已在信息流连续刷动 ${nudge.minutes || 3} 分钟，想换道耐嚼长文吗？`
+      : nudge.kind === 'diet_drift'
+        ? `饮食节律提醒 · 当前为「${modeNames[nudge.mode] || '原切深读食谱'}」，留意短促碎片零食摄入`
+        : `细嚼慢咽提醒 · 近 10 分钟连续快刷 ${nudge.count || 4} 页，不妨放慢节奏`;
+    const orbColor = nudge.kind === 'diet_drift' ? '#38bdf8' : (nudge.kind === 'feed_snacking' ? '#a78bfa' : '#fbbf24');
     shadow.innerHTML = `
       <style>
         :host { all: initial; position: fixed; top: 16px; right: 16px; z-index: 2147483646; pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif; }
@@ -291,8 +304,54 @@
       lastFlushedDwellMs = 0; lastFlushedScrollPct = null; lastFlushedAt = 0;
     }
   }
+  async function flushFeedTelemetry(resetSession = false) {
+    if (!feedUrl || !feedStartedAt) return;
+    const now = Date.now();
+    if (feedVisibleSince > 0) {
+      feedDwellMs += Math.max(0, now - feedVisibleSince);
+      feedVisibleSince = (!resetSession && document.visibilityState === 'visible') ? now : 0;
+    }
+    const dwell = Math.min(86400000, Math.trunc(feedDwellMs));
+    const currentFeedUrl = feedUrl;
+    const currentFeedStart = feedStartedAt;
+    const currentBursts = feedScrollBursts;
+    if (dwell >= 1000 && dwell > feedLastFlushedDwellMs) {
+      feedLastFlushedDwellMs = dwell;
+      feedLastFlushedAt = now;
+      message({
+        type: 'RECORD_FEED',
+        payload: {
+          url: currentFeedUrl,
+          channel: inferChannel(currentFeedUrl),
+          startedAt: currentFeedStart,
+          activeDwellMs: dwell,
+          scrollBursts: currentBursts,
+        },
+      });
+    }
+    if (!resetSession && !feedNudged && supportsShadowDom && dwell >= 180000 && currentBursts >= 8) {
+      const res = await message({
+        type: 'CHECK_AMBIENT_NUDGE',
+        payload: {
+          channel: inferChannel(currentFeedUrl),
+          feedMode: true,
+          activeDwellMs: dwell,
+          scrollBursts: currentBursts,
+        },
+      });
+      if (res?.ok && res.show) {
+        feedNudged = true;
+        renderAmbientCapsule(res);
+      }
+    }
+    if (resetSession) {
+      feedUrl = ''; feedStartedAt = 0; feedVisibleSince = 0; feedDwellMs = 0;
+      feedScrollBursts = 0; feedLastBurstY = 0; feedLastFlushedDwellMs = 0; feedLastFlushedAt = 0; feedNudged = false;
+    }
+  }
   function schedule(delay = 1200) {
-    if (document.visibilityState !== 'visible' || cleanUrl(location.href) === acknowledgedUrl) return;
+    const cleanHref = cleanUrl(location.href);
+    if (document.visibilityState !== 'visible' || cleanHref === acknowledgedUrl || cleanHref === feedUrl) return;
     const now = Date.now();
     if (!firstScheduled) firstScheduled = now;
     clearTimeout(timer);
@@ -356,13 +415,28 @@
   async function capture() {
     timer = null; firstScheduled = 0;
     if (busy) { pending = true; return; }
-    if (document.visibilityState !== 'visible' || cleanUrl(location.href) === acknowledgedUrl) return;
+    const cleanHref = cleanUrl(location.href);
+    if (document.visibilityState !== 'visible' || cleanHref === acknowledgedUrl || cleanHref === feedUrl) return;
     busy = true; lastAttempt = Date.now();
     let retry = false;
     const url = location.href;
     try {
       const policy = await message({ type: 'CAN_COLLECT' });
       if (!policy?.ok) { retry = true; return; }
+      if (policy.enabled && !policy.allowed && policy.feedMode && url === location.href && document.visibilityState === 'visible') {
+        // Dual-Ledger Feed Mode: track foreground dwell & scroll rhythm only; NEVER scrape feed DOM text.
+        feedUrl = cleanUrl(url);
+        feedStartedAt = Date.now();
+        feedVisibleSince = document.visibilityState === 'visible' ? Date.now() : 0;
+        feedDwellMs = 0;
+        feedScrollBursts = 0;
+        feedLastBurstY = Number(window.scrollY || 0);
+        feedLastFlushedDwellMs = 0;
+        feedLastFlushedAt = Date.now();
+        feedNudged = false;
+        retryDelay = 5000;
+        return;
+      }
       // Ask the worker before reading page content, even on an initial static document.
       if (!policy.enabled || !policy.allowed || url !== location.href || document.visibilityState !== 'visible') return;
       const payload = extract();
@@ -399,38 +473,49 @@
   chrome.runtime.onMessage.addListener(msg => {
     if (msg?.type === 'COLLECTION_SETTINGS_CHANGED') {
       removeAmbientCapsule();
+      flushFeedTelemetry(true);
       schedule(0);
     }
   });
   document.addEventListener('visibilitychange', () => {
+    const cleanHref = cleanUrl(location.href);
     if (document.visibilityState === 'visible') {
-      if (acknowledgedUrl && cleanUrl(location.href) === acknowledgedUrl) visibleSince = Date.now();
+      if (acknowledgedUrl && cleanHref === acknowledgedUrl) visibleSince = Date.now();
+      else if (feedUrl && cleanHref === feedUrl) feedVisibleSince = Date.now();
       else schedule(300);
     } else {
       flushVisitTelemetry(false);
+      flushFeedTelemetry(false);
     }
   });
   window.addEventListener('scroll', updateScrollDepth, { passive: true });
-  window.addEventListener('pagehide', () => flushVisitTelemetry(true));
+  window.addEventListener('pagehide', () => {
+    flushVisitTelemetry(true);
+    flushFeedTelemetry(true);
+  });
   window.addEventListener('pageshow', () => schedule(300));
   window.addEventListener('popstate', () => {
-    if (acknowledgedUrl && cleanUrl(location.href) !== acknowledgedUrl) flushVisitTelemetry(true);
+    const cleanHref = cleanUrl(location.href);
+    if (acknowledgedUrl && cleanHref !== acknowledgedUrl) flushVisitTelemetry(true);
+    if (feedUrl && cleanHref !== feedUrl) flushFeedTelemetry(true);
     schedule(300);
   });
   new MutationObserver(() => schedule()).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   // Content scripts run in an isolated world: patching history here does not intercept page-world SPA navigation.
   setInterval(() => {
+    const cleanHref = cleanUrl(location.href);
     if (observedUrl !== location.href) {
-      if (acknowledgedUrl && cleanUrl(location.href) !== acknowledgedUrl) flushVisitTelemetry(true);
+      if (acknowledgedUrl && cleanHref !== acknowledgedUrl) flushVisitTelemetry(true);
+      if (feedUrl && cleanHref !== feedUrl) flushFeedTelemetry(true);
       observedUrl = location.href;
       if (document.visibilityState === 'visible') schedule(300);
-    } else if (
-      document.visibilityState === 'visible'
-      && acknowledgedUrl
-      && cleanUrl(location.href) === acknowledgedUrl
-      && Date.now() - lastFlushedAt >= 30000
-    ) {
-      flushVisitTelemetry(false);
+    } else if (document.visibilityState === 'visible') {
+      if (acknowledgedUrl && cleanHref === acknowledgedUrl && Date.now() - lastFlushedAt >= 30000) {
+        flushVisitTelemetry(false);
+      }
+      if (feedUrl && cleanHref === feedUrl && Date.now() - feedLastFlushedAt >= 15000) {
+        flushFeedTelemetry(false);
+      }
     }
   }, 1000);
   schedule(300);

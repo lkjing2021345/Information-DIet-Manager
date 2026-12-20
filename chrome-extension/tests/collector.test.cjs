@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createCollector, STATE_KEY, normalizeItem, normalizeUrl, validateSettings, allowedUrl, isNoiseUrl } = require('../collector-core.js');
+const { createCollector, STATE_KEY, normalizeItem, normalizeUrl, validateSettings, allowedUrl, isNoiseUrl, isPortalFeedUrl, isFeedTrackingAllowed } = require('../collector-core.js');
 
 function memory(initial = {}) {
   let data = structuredClone(initial);
@@ -362,4 +362,49 @@ test('smartFilter skips search result pages, auth/checkout utility paths, and ba
     assert.equal(isNoiseUrl(url), false, `expected genuine content URL: ${url}`);
     assert.equal(allowedUrl(url, smartOn), true, `expected smartFilter to preserve: ${url}`);
   }
+});
+
+test('dual-ledger portal feed tracking reports rhythm sessions to /collect/feed while respecting blockedDomains and smartFilter', async () => {
+  const smartOn = validateSettings({ smartFilter: true, blockedDomains: ['weibo.com'] });
+  assert.equal(isPortalFeedUrl('https://www.zhihu.com/hot'), true);
+  assert.equal(isPortalFeedUrl('https://www.google.com/search?q=sqlite'), false);
+  assert.equal(isFeedTrackingAllowed('https://www.zhihu.com/hot', smartOn), true);
+  assert.equal(isFeedTrackingAllowed('https://www.weibo.com/', smartOn), false, 'blockedDomains must suppress feed tracking too');
+
+  const posted = [];
+  const f = await active({
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/collect/feed')) {
+        posted.push({ url, body: JSON.parse(init.body) });
+        return response({ recorded: 1, host: 'zhihu.com' });
+      }
+      return response();
+    },
+  });
+
+  const rec = await f.collector.recordFeedSession({
+    url: 'https://www.zhihu.com/hot?token=SECRET_TOKEN#top',
+    channel: 'soc',
+    startedAt: 1790208000000,
+    activeDwellMs: 195000,
+    scrollBursts: 10,
+  });
+  assert.equal(rec.ok, true);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].url, 'http://127.0.0.1:8000/collect/feed');
+  assert.equal(posted[0].body.url, 'https://www.zhihu.com/hot');
+  assert.equal(posted[0].body.active_dwell_ms, 195000);
+  assert.equal(posted[0].body.scroll_bursts, 10);
+
+  // Feed snacking nudge triggers gently in deep_work after >=3m + >=8 scroll bursts
+  await f.collector.updateSettings({ localDietMode: 'deep_work' });
+  const nudge = await f.collector.evaluateNudge({
+    channel: 'soc',
+    feedMode: true,
+    activeDwellMs: 195000,
+    scrollBursts: 10,
+  });
+  assert.equal(nudge.show, true);
+  assert.equal(nudge.kind, 'feed_snacking');
+  assert.equal(nudge.minutes, 3);
 });

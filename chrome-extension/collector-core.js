@@ -22,6 +22,17 @@ globalThis.IDMCollector = (() => {
   ]);
   const UTILITY_PATH_RE = /^\/(login|signin|sign-in|signup|sign-up|logout|oauth|authorize|sso|cas|cart|checkout|pay|payment|passport|account\/login)(\/|$)/i;
 
+  function isPortalFeedUrl(value) {
+    try {
+      const url = new URL(value);
+      const host = url.hostname.toLowerCase().replace(/\.$/, '');
+      const path = url.pathname || '/';
+      return PORTAL_FEED_HOSTS.has(host) && (path === '/' || /^\/(home|explore|hot|feed)\/?$/i.test(path));
+    } catch {
+      return false;
+    }
+  }
+
   function isNoiseUrl(value) {
     try {
       const url = new URL(value);
@@ -38,7 +49,7 @@ globalThis.IDMCollector = (() => {
       if (/^\/search(\/|$)/i.test(path) && (url.searchParams.has('q') || url.searchParams.has('wd') || url.searchParams.has('keyword') || url.searchParams.has('query'))) {
         return true;
       }
-      if (PORTAL_FEED_HOSTS.has(host) && (path === '/' || /^\/(home|explore|hot|feed)\/?$/i.test(path))) {
+      if (isPortalFeedUrl(value)) {
         return true;
       }
       return false;
@@ -108,6 +119,16 @@ globalThis.IDMCollector = (() => {
       if (settings.blockedDomains.some(domain => host === domain || host.endsWith('.' + domain))) return false;
       if (settings.smartFilter !== false && isNoiseUrl(url.href)) return false;
       return true;
+    } catch { return false; }
+  }
+  function isFeedTrackingAllowed(value, settings) {
+    try {
+      const url = new URL(normalizeUrl(value));
+      const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+      if (['localhost', '0.0.0.0', '::1'].includes(host) || host.endsWith('.localhost')
+        || /^127\./.test(host) || /^::ffff:7f[0-9a-f]{2}:/.test(host)) return false;
+      if (settings.blockedDomains.some(domain => host === domain || host.endsWith('.' + domain))) return false;
+      return settings.smartFilter !== false && isPortalFeedUrl(url.href);
     } catch { return false; }
   }
   function normalizeItem(raw, version = 'unknown') {
@@ -368,6 +389,43 @@ globalThis.IDMCollector = (() => {
         clearTimeout(timer);
       }
     }
+    async function recordFeedSession(raw) {
+      const state = await exclusive(load);
+      if (!state.settings.enabled) return { ok: false, reason: 'disabled' };
+      if (!state.settings.apiToken) return { ok: false, reason: 'not_paired' };
+      let url, targetUrl;
+      try {
+        url = normalizeUrl(raw?.url);
+        const parsed = new URL(endpoint(state.settings.endpoint));
+        parsed.pathname = '/collect/feed';
+        targetUrl = parsed.href;
+      } catch {
+        return { ok: false, reason: 'invalid_url' };
+      }
+      if (!isFeedTrackingAllowed(url, state.settings)) return { ok: false, reason: 'filtered' };
+      const startedAt = raw?.startedAt, activeDwellMs = raw?.activeDwellMs;
+      if (!Number.isSafeInteger(startedAt) || startedAt < 0 || startedAt > 253402300799999) return { ok: false, reason: 'invalid_record' };
+      if (!Number.isSafeInteger(activeDwellMs) || activeDwellMs < 1 || activeDwellMs > 86400000) return { ok: false, reason: 'invalid_record' };
+      const scrollBursts = Number.isSafeInteger(raw?.scrollBursts) ? Math.max(0, Math.min(10000, raw.scrollBursts)) : 0;
+      const channel = typeof raw?.channel === 'string' && raw.channel.trim() ? raw.channel.trim().toLowerCase().slice(0, 32) : 'soc';
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.settings.apiToken },
+          body: JSON.stringify({ url, channel, started_at: startedAt, active_dwell_ms: activeDwellMs, scroll_bursts: scrollBursts }),
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ac.signal,
+        });
+        return { ok: res.ok, reason: res.ok ? 'recorded' : `http_${res.status}` };
+      } catch {
+        return { ok: false, reason: 'network_error' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     function pairingStatus() {
       if (!pendingPairing || clock() > pendingPairing.expiresAt) {
         pendingPairing = null;
@@ -498,6 +556,21 @@ globalThis.IDMCollector = (() => {
       const effectiveRestricted = localMode !== 'sync'
         ? (LOCAL_MODE_RESTRICTED[effectiveMode] || [])
         : cachedPulse.restrictedChannels;
+      if (raw?.feedMode === true) {
+        const dwellMs = Number(raw?.activeDwellMs || 0);
+        const bursts = Number(raw?.scrollBursts || 0);
+        if (dwellMs >= 180000 && bursts >= 8 && (effectiveRestricted.includes(channel) || bursts >= 14)) {
+          return {
+            ok: true,
+            show: true,
+            kind: 'feed_snacking',
+            mode: effectiveMode,
+            minutes: Math.max(3, Math.round(dwellMs / 60000)),
+            bursts,
+          };
+        }
+        return { ok: true, show: false };
+      }
       if (effectiveRestricted.includes(channel)) {
         return { ok: true, show: true, kind: 'diet_drift', mode: effectiveMode, channel };
       }
@@ -515,10 +588,10 @@ globalThis.IDMCollector = (() => {
     }
     return {
       initialize: () => exclusive(load),
-      settings, updateSettings, enqueue, clear, retryBlocked, status, flush, recordVisit,
+      settings, updateSettings, enqueue, clear, retryBlocked, status, flush, recordVisit, recordFeedSession,
       pairingStatus, requestPairing, pollPairing, evaluateNudge, snoozeNudge,
     };
   }
-  return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, isNoiseUrl, acknowledgement, createCollector };
+  return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, isNoiseUrl, isPortalFeedUrl, isFeedTrackingAllowed, acknowledgement, createCollector };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.IDMCollector;

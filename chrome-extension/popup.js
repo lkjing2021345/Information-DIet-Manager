@@ -129,9 +129,15 @@ function renderActiveSiteCard() {
   actionBtn.className = 'site-action-btn';
 
   if (currentSettings.smartFilter !== false && IDMCollector.isNoiseUrl(activeTabInfo.url)) {
+    if (typeof IDMCollector.isPortalFeedUrl === 'function' && IDMCollector.isPortalFeedUrl(activeTabInfo.url)) {
+      badgeEl.className = 'site-badge is-noise';
+      badgeEl.textContent = '瀑布流仅计节律';
+      descEl.textContent = '仅记录停留节律，不抓取刷流正文入归档';
+      return;
+    }
     badgeEl.className = 'site-badge is-noise';
     badgeEl.textContent = '净菜自动跳过';
-    descEl.textContent = '搜索结果、登录结算或纯流首页自动免录';
+    descEl.textContent = '搜索结果、登录结算或工具页自动免录';
     return;
   }
 

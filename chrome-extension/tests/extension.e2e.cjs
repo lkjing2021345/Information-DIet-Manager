@@ -37,7 +37,7 @@ const pageServer = http.createServer((_request, response) => {
     <meta name="keywords" content="首页,官网,存储引擎">
     <meta name="author" content="Synthetic Reviewer">
   </head><body>
-    <main><h1>Synthetic reading fixture</h1><form><textarea>PRIVATE_FORM_SENTINEL</textarea></form>
+    <main style="min-height: 2800px"><h1>Synthetic reading fixture</h1><form><textarea>PRIVATE_FORM_SENTINEL</textarea></form>
     <div contenteditable="true">PRIVATE_EDITOR_SENTINEL</div>
     <p>${'This synthetic article tests reliable local collection and contains no personal data. '.repeat(30)}</p></main></body></html>`);
 });
@@ -61,7 +61,7 @@ async function run() {
   assert.equal((await fetch(api + '/items')).status, 401);
   const options = { channel: 'chromium', headless: true, args: [
     `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
-    '--host-resolver-rules=MAP fixture.test 127.0.0.1,MAP video.bilibili.com 127.0.0.1', '--no-proxy-server',
+    '--host-resolver-rules=MAP fixture.test 127.0.0.1,MAP video.bilibili.com 127.0.0.1,MAP www.weibo.com 127.0.0.1', '--no-proxy-server',
   ] };
   context = await chromium.launchPersistentContext(profile, options);
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
@@ -107,6 +107,26 @@ async function run() {
   await popup.bringToFront();
   await until(async () => (await popup.locator('#activeSiteBadge').textContent()) === '净菜自动跳过', 'popup identifies noise URL');
   pass('smartFilter skips search result noise pages and surfaces live ingredient badge in popup');
+
+  // Dual-Ledger Portal Feed Snacking tracks rhythm on /collect/feed without scraping DOM into /items
+  await page.bringToFront();
+  await page.goto(`http://www.weibo.com:${pagePort}/`);
+  await delay(1400);
+  await page.evaluate(() => { window.scrollTo(0, 620); });
+  await delay(200);
+  await page.evaluate(() => { window.scrollTo(0, 1280); });
+  await delay(400);
+  assert.equal((await status()).queueSize, 0, 'Portal feed never enters article ingest queue');
+  await popup.bringToFront();
+  await until(async () => (await popup.locator('#activeSiteBadge').textContent()) === '瀑布流仅计节律', 'popup identifies portal feed dual-ledger mode');
+  await page.bringToFront();
+  await page.goto('about:blank');
+  await until(async () => {
+    const m = await (await fetch(api + '/dashboard/metabolism?days=7', { headers: authHeaders })).json();
+    return m?.feed_snacking?.session_count >= 1 && m.feed_snacking.top_hosts?.some(h => h.host === 'weibo.com');
+  }, 'Portal feed snacking session recorded in /dashboard/metabolism');
+  assert.equal((await (await fetch(api + '/items', { headers: authHeaders })).json()).total, 1, 'Portal feed leaves saved /items count untouched');
+  pass('dual-ledger portal feed tracks foreground rhythm in /collect/feed without polluting saved /items');
   await page.bringToFront();
   await page.goto(`http://fixture.test:${pagePort}/first?topic=tests`);
   await page.bringToFront();
