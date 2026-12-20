@@ -715,18 +715,13 @@ async function run() {
     body: JSON.stringify({ url: 'https://example.invalid/import-alpha', visited_at: importTs, active_dwell_ms: 150000, max_scroll_pct: 88 }),
   })).status, 200);
 
-  // Verify Cognitive Metabolism Rings, Diet Mode Dock -> /diet/pulse, and 60s Mindful Breathing Sanctuary
+  // Verify Cognitive Metabolism Rings and Diet Mode Dock -> /diet/pulse
   await page.getByTestId('diet-mode-deep_work').click();
   await until(async () => (await page.getByTestId('ring-deep').textContent()).includes('100%'), 'Cognitive Metabolism Deep Signal ring illuminated');
   const pulseCheck = await (await fetch(api + '/diet/pulse', { headers: { Authorization: 'Bearer ' + collector } })).json();
   assert.equal(pulseCheck.mode, 'deep_work');
-  await page.getByTestId('mindful-breathe-btn').click();
-  await page.getByTestId('mindful-sanctuary').waitFor({ state: 'visible' });
-  await delay(450);
-  await page.screenshot({ path: path.join(artifacts, 'mindful-sanctuary.png') });
-  await page.keyboard.press('Escape');
-  await page.getByTestId('mindful-sanctuary').waitFor({ state: 'hidden' });
-  pass('Cognitive Metabolism 3-ring studio, Diet Mode prescription sync (/diet/pulse) and Mindful Sanctuary succeed');
+  assert.equal(await page.getByTestId('mindful-breathe-btn').count(), 0);
+  pass('Cognitive Metabolism 3-ring studio and Diet Mode prescription sync (/diet/pulse) succeed');
 
   await showSettings('engine');
   await page.getByTestId('run-summary').click();
