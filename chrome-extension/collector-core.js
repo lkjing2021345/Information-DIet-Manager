@@ -8,7 +8,49 @@ globalThis.IDMCollector = (() => {
     apiToken: '',
     flushIntervalMinutes: 1, maxQueueSize: 300, minTextLength: 80,
     ambientNudge: true,
+    smartFilter: true,
+    localDietMode: 'sync',
     blockedDomains: ['localhost', '127.0.0.1', '::1'],
+  });
+  const VALID_LOCAL_MODES = new Set(['sync', 'balanced', 'deep_work', 'exploration', 'detox']);
+  const SEARCH_HOST_RE = /^(www\.)?(google\.[a-z.]+|bing\.com|baidu\.com|duckduckgo\.com|sogou\.com|so\.com|yandex\.[a-z.]+)$|^(cn\.bing\.com|m\.baidu\.com|wap\.baidu\.com|search\.yahoo\.com|search\.bilibili\.com|s\.weibo\.com|s\.taobao\.com|search\.jd\.com|scholar\.google\.[a-z.]+)$/i;
+  const PORTAL_FEED_HOSTS = new Set([
+    'bilibili.com', 'www.bilibili.com', 'youtube.com', 'www.youtube.com',
+    'zhihu.com', 'www.zhihu.com', 'weibo.com', 'www.weibo.com',
+    'x.com', 'twitter.com', 'xiaohongshu.com', 'www.xiaohongshu.com',
+    'douyin.com', 'www.douyin.com', 'taobao.com', 'www.taobao.com', 'jd.com', 'www.jd.com',
+  ]);
+  const UTILITY_PATH_RE = /^\/(login|signin|sign-in|signup|sign-up|logout|oauth|authorize|sso|cas|cart|checkout|pay|payment|passport|account\/login)(\/|$)/i;
+
+  function isNoiseUrl(value) {
+    try {
+      const url = new URL(value);
+      const host = url.hostname.toLowerCase().replace(/\.$/, '');
+      const path = url.pathname || '/';
+      if (UTILITY_PATH_RE.test(path)) return true;
+      if (SEARCH_HOST_RE.test(host)) {
+        if (path === '/' || /^\/(search|s|web|results|scholar)(\/|$)/i.test(path)
+          || url.searchParams.has('q') || url.searchParams.has('wd')
+          || url.searchParams.has('word') || url.searchParams.has('keyword')) {
+          return true;
+        }
+      }
+      if (/^\/search(\/|$)/i.test(path) && (url.searchParams.has('q') || url.searchParams.has('wd') || url.searchParams.has('keyword') || url.searchParams.has('query'))) {
+        return true;
+      }
+      if (PORTAL_FEED_HOSTS.has(host) && (path === '/' || /^\/(home|explore|hot|feed)\/?$/i.test(path))) {
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+  const LOCAL_MODE_RESTRICTED = Object.freeze({
+    balanced: [],
+    deep_work: ['ent', 'soc'],
+    exploration: [],
+    detox: ['ent', 'soc', 'news'],
   });
   const PRIVATE_PARAMS = /^(access_token|refresh_token|id_token|token|code|auth|authorization|password|passwd|api_key|apikey|key|session|sessionid|sid)$/i;
   const clone = value => structuredClone(value);
@@ -37,7 +79,12 @@ globalThis.IDMCollector = (() => {
       if (!Object.hasOwn(DEFAULT_SETTINGS, key)) throw failure('invalid_settings');
       result[key] = clone(patch[key]);
     }
-    if (typeof result.enabled !== 'boolean' || typeof result.ambientNudge !== 'boolean') throw failure('invalid_settings');
+    if (typeof result.enabled !== 'boolean' || typeof result.ambientNudge !== 'boolean' || typeof result.smartFilter !== 'boolean') {
+      throw failure('invalid_settings');
+    }
+    if (typeof result.localDietMode !== 'string' || !VALID_LOCAL_MODES.has(result.localDietMode)) {
+      throw failure('invalid_settings');
+    }
     result.endpoint = endpoint(result.endpoint);
     if (typeof result.apiToken !== 'string' || (result.apiToken && !/^[A-Za-z0-9_-]{43,128}$/.test(result.apiToken))) throw failure('invalid_token');
     for (const [key, min, max] of [['flushIntervalMinutes', 1, 30], ['maxQueueSize', 1, 1000], ['minTextLength', 20, 500]]) {
@@ -58,7 +105,9 @@ globalThis.IDMCollector = (() => {
       const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
       if (['localhost', '0.0.0.0', '::1'].includes(host) || host.endsWith('.localhost')
         || /^127\./.test(host) || /^::ffff:7f[0-9a-f]{2}:/.test(host)) return false;
-      return !settings.blockedDomains.some(domain => host === domain || host.endsWith('.' + domain));
+      if (settings.blockedDomains.some(domain => host === domain || host.endsWith('.' + domain))) return false;
+      if (settings.smartFilter !== false && isNoiseUrl(url.href)) return false;
+      return true;
     } catch { return false; }
   }
   function normalizeItem(raw, version = 'unknown') {
@@ -188,8 +237,13 @@ globalThis.IDMCollector = (() => {
     async function status() {
       return exclusive(async () => {
         const state = await load();
+        const localMode = state.settings.localDietMode || 'sync';
         return clone({ enabled: state.settings.enabled, endpoint: state.settings.endpoint, queueSize: state.queue.length,
           paired: Boolean(state.settings.apiToken),
+          smartFilter: state.settings.smartFilter !== false,
+          localDietMode: localMode,
+          serverDietMode: cachedPulse.mode,
+          activeDietMode: localMode !== 'sync' ? localMode : cachedPulse.mode,
           blockedCount: state.queue.filter(item => item.blocked).length,
           retryCount: state.queue.filter(item => !item.blocked && item.attempts > 0).length,
           nextRetryAt: state.queue.some(item => !item.blocked)
@@ -439,8 +493,13 @@ globalThis.IDMCollector = (() => {
           }
         } catch { /* Offline or unreachable local service: skip diet pulse silently */ }
       }
-      if (cachedPulse.restrictedChannels.includes(channel)) {
-        return { ok: true, show: true, kind: 'diet_drift', mode: cachedPulse.mode, channel };
+      const localMode = state.settings.localDietMode || 'sync';
+      const effectiveMode = localMode !== 'sync' ? localMode : cachedPulse.mode;
+      const effectiveRestricted = localMode !== 'sync'
+        ? (LOCAL_MODE_RESTRICTED[effectiveMode] || [])
+        : cachedPulse.restrictedChannels;
+      if (effectiveRestricted.includes(channel)) {
+        return { ok: true, show: true, kind: 'diet_drift', mode: effectiveMode, channel };
       }
       recentVisits = recentVisits.filter(v => now - v.at <= 600000);
       const shallowCount = recentVisits.filter(v => v.dwellMs > 0 && v.dwellMs < 15000).length;
@@ -460,6 +519,6 @@ globalThis.IDMCollector = (() => {
       pairingStatus, requestPairing, pollPairing, evaluateNudge, snoozeNudge,
     };
   }
-  return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, acknowledgement, createCollector };
+  return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, isNoiseUrl, acknowledgement, createCollector };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.IDMCollector;
