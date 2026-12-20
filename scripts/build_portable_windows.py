@@ -39,6 +39,10 @@ EXTENSION_RUNTIME_FILES = (
     "popup.js",
     "readability.js",
     "readability.provenance.json",
+    "icons/icon-16.png",
+    "icons/icon-32.png",
+    "icons/icon-48.png",
+    "icons/icon-128.png",
 )
 
 RUNTIME_SCRIPTS = (
@@ -157,9 +161,11 @@ def audit_portable_staging_tree(staging_dir: Path) -> List[str]:
                 violations.append(f"forbidden runtime/secret file in bundle: {rel}")
     required = (
         "Start-IDM-Desktop.bat",
+        "assets/idm-app.ico",
         "frontend/dist/index.html",
         "chrome-extension/manifest.json",
         "chrome-extension/popup.html",
+        "chrome-extension/icons/icon-128.png",
         "scripts/run_desktop.py",
         "src/backend_api/app.py",
         "src/hyh/schema.sql",
@@ -220,8 +226,12 @@ def assemble_portable_layout(
     for pkg in ("backend_api", "analysis_engine", "hyh", "lsj"):
         _copy_filtered_tree(source_root / "src" / pkg, staging_dir / "src" / pkg)
 
-    # 5. Pre-compiled frontend static bundle only (no node_modules or raw dev tests)
+    # 5. Pre-compiled frontend static bundle + desktop icon asset
     _copy_filtered_tree(dist_dir, staging_dir / "frontend" / "dist")
+    app_ico_src = source_root / "assets" / "idm-app.ico"
+    if app_ico_src.is_file():
+        (staging_dir / "assets").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(app_ico_src, staging_dir / "assets" / "idm-app.ico")
 
     # 6. Clean Chrome MV3 unpacked extension runtime files only
     ext_dst = staging_dir / "chrome-extension"
@@ -230,7 +240,9 @@ def assemble_portable_layout(
         src_ext = source_root / "chrome-extension" / ext_file
         if not src_ext.is_file():
             raise FileNotFoundError(f"Missing required extension file: {src_ext}")
-        shutil.copy2(src_ext, ext_dst / ext_file)
+        dst_ext = ext_dst / ext_file
+        dst_ext.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_ext, dst_ext)
 
     violations = audit_portable_staging_tree(staging_dir)
     if violations:

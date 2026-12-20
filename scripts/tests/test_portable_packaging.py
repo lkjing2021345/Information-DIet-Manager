@@ -41,14 +41,19 @@ def test_portable_layout_bundles_clean_app_and_strips_dev_tests_and_secrets(tmp_
     # Required user-facing runtime assets exist
     assert (staging / "Start-IDM-Desktop.bat").is_file()
     assert (staging / "快速上手指南.txt").is_file()
+    assert (staging / "assets" / "idm-app.ico").is_file()
+    assert (staging / "assets" / "idm-app.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"
     assert (staging / "frontend" / "dist" / "index.html").is_file()
     assert (staging / "frontend" / "dist" / "assets" / "index.js").is_file()
     assert (staging / "chrome-extension" / "manifest.json").is_file()
     assert (staging / "chrome-extension" / "collector-core.js").is_file()
     assert (staging / "chrome-extension" / "popup.html").is_file()
+    assert (staging / "chrome-extension" / "icons" / "icon-16.png").is_file()
+    assert (staging / "chrome-extension" / "icons" / "icon-128.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert (staging / "scripts" / "run_desktop.py").is_file()
     assert (staging / "scripts" / "windows_bootstrap.ps1").is_file()
     assert (staging / "src" / "hyh" / "llm_nutrition.py").is_file()
+    assert (staging / "src" / "hyh" / "taste_curation.py").is_file()
 
     # Dev-only directories and test suites are strictly excluded
     assert not (staging / "chrome-extension" / "node_modules").exists()

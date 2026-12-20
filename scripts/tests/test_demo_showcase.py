@@ -5,9 +5,11 @@ import sqlite3
 import pytest
 
 from scripts.seed_demo_showcase import default_demo_db_path, seed_isolated_demo_database
+from src.hyh.cognitive_metabolism import compute_cognitive_metabolism
 from src.hyh.db import _default_db_path
 from src.hyh.llm_nutrition import close_nutrition_sidecar, enrich_items_with_nutrition
 from src.hyh.static_ui import serve_ui_asset
+from src.hyh.taste_curation import close_curation_sidecar, enrich_items_with_curation
 
 
 def test_demo_sandbox_safety_guards_refuse_personal_or_non_demo_paths() -> None:
@@ -31,9 +33,12 @@ def test_seed_isolated_demo_database_populates_rich_archive_and_nutrition_cards(
     assert result["inserted"] == 26
     assert result["duplicates"] == 0
     assert result["seeded_nutrition"] == 5
+    assert result["seeded_curations"] == 3
+    assert result["seeded_feeds"] == 3
     assert demo_db.is_file()
 
     with sqlite3.connect(demo_db) as conn:
+        conn.row_factory = sqlite3.Row
         item_ids = [int(r[0]) for r in conn.execute("SELECT id FROM items ORDER BY id").fetchall()]
         visit_count = int(conn.execute("SELECT COUNT(*) FROM page_visits").fetchone()[0])
         media_deep_visits = int(
@@ -47,10 +52,19 @@ def test_seed_isolated_demo_database_populates_rich_archive_and_nutrition_cards(
                 """
             ).fetchone()[0]
         )
+        metabolism = compute_cognitive_metabolism(conn, demo_db, days=7, now_ms=1_770_000_000_000)
 
     assert len(item_ids) == 26
-    assert visit_count == 26
+    assert visit_count == 30
     assert media_deep_visits == 4
+    assert metabolism["window_delta"]["has_baseline"] is True
+    assert metabolism["window_delta"]["deep_pct_delta"] > 0
+    assert metabolism["window_delta"]["focus_calm_delta"] > 0
+    assert metabolism["feed_snacking"]["session_count"] == 3
+
+    curation_map = enrich_items_with_curation(demo_db, item_ids)
+    close_curation_sidecar(demo_db)
+    assert sum(1 for c in curation_map.values() if c["starred"]) == 3
 
     nutrition_map = enrich_items_with_nutrition(demo_db, item_ids)
     close_nutrition_sidecar(demo_db)

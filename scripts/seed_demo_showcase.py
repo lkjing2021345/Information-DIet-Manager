@@ -16,8 +16,14 @@ from src.hyh import db
 from src.hyh.app import insert_items
 from src.hyh.attention_metrics import upsert_page_visit
 from src.hyh.db import _default_db_path, get_conn, init_db
-from src.hyh.llm_nutrition import _get_nutrition_conn, remove_nutrition_sidecar
+from src.hyh.llm_nutrition import _get_nutrition_conn, close_nutrition_sidecar, remove_nutrition_sidecar
 from src.hyh.models import IngestItem
+from src.hyh.taste_curation import (
+    close_curation_sidecar,
+    record_feed_session,
+    remove_curation_sidecar,
+    upsert_item_curation,
+)
 from src.hyh.utils import normalize_text, sha256_hex
 
 
@@ -123,6 +129,7 @@ def seed_isolated_demo_database(
 
     if force_reset:
         remove_nutrition_sidecar(demo_db)
+        remove_curation_sidecar(demo_db)
         for suffix in ("", "-wal", "-shm", "-journal", ".fts5", ".fts5-wal", ".fts5-shm"):
             Path(str(demo_db) + suffix).unlink(missing_ok=True)
 
@@ -158,6 +165,7 @@ def seed_isolated_demo_database(
 
         inserted, duplicates = insert_items(ingest_batch)
 
+        seeded_curations = 0
         with get_conn() as conn:
             url_to_row = {
                 str(r["url"]): (int(r["id"]), str(r["content_hash"] or ""))
@@ -175,6 +183,65 @@ def seed_isolated_demo_database(
                         source="plugin",
                         now_ms=base_now,
                     )
+            # Prior-window baseline visits (9-10 days ago) so week-over-week rhythm delta lights up immediately
+            prior_baseline_specs = (
+                ("https://www.sqlite.org/wal.html", base_now - 10 * day_ms + 3_600_000, 95_000, 52),
+                ("https://weibo.com/hot/1009001", base_now - 10 * day_ms + 7_200_000, 8_000, 14),
+                ("https://weibo.com/hot/1009002", base_now - 10 * day_ms + 7_212_000, 6_500, 12),
+                ("https://x.com/techdrama/status/19000123", base_now - 9 * day_ms + 5_400_000, 9_500, 16),
+            )
+            for url, visited_at, dwell_ms, scroll_pct in prior_baseline_specs:
+                hit = url_to_row.get(url)
+                if hit is not None:
+                    upsert_page_visit(
+                        conn,
+                        item_id=hit[0],
+                        visited_at=visited_at,
+                        active_dwell_ms=dwell_ms,
+                        max_scroll_pct=scroll_pct,
+                        source="plugin",
+                        now_ms=base_now,
+                    )
+
+            # Seed Taste Curation gems (starred favorites + Priority-0 human category correction)
+            curation_specs = (
+                ("https://www.sqlite.org/wal.html", True, None, None, ["WAL并发", "存储内幕"]),
+                ("https://movie.douban.com/review/15800211/", True, None, "Entertainment", ["电影声学", "IMAX构图"]),
+                ("https://www.youtube.com/watch?v=demoSoundEssay9", True, "deep", None, None),
+            )
+            for url, starred, dig_override, custom_cat, custom_tags in curation_specs:
+                hit = url_to_row.get(url)
+                if hit is not None:
+                    upsert_item_curation(
+                        conn,
+                        demo_db,
+                        item_id=hit[0],
+                        starred=starred,
+                        digestion_override=dig_override,
+                        custom_category=custom_cat,
+                        custom_tags=custom_tags,
+                        now_ms=base_now,
+                    )
+                    seeded_curations += 1
+
+        # Seed sanitized portal feed snacking sessions (separate from curated article archive)
+        feed_specs = (
+            ("https://weibo.com/", "soc", base_now - 5 * day_ms + 18_000_000, 260_000, 14),
+            ("https://www.zhihu.com/", "soc", base_now - 3 * day_ms + 14_400_000, 195_000, 9),
+            ("https://x.com/home", "soc", base_now - 1 * day_ms + 19_800_000, 165_000, 11),
+        )
+        seeded_feeds = 0
+        for feed_url, feed_ch, start_ts, f_dwell, f_bursts in feed_specs:
+            record_feed_session(
+                demo_db,
+                url_or_host=feed_url,
+                channel=feed_ch,
+                started_at=start_ts,
+                active_dwell_ms=f_dwell,
+                scroll_bursts=f_bursts,
+                now_ms=base_now,
+            )
+            seeded_feeds += 1
 
         n_conn = _get_nutrition_conn(demo_db, create_if_missing=True)
         seeded_nutrition = 0
@@ -210,11 +277,15 @@ def seed_isolated_demo_database(
                 seeded_nutrition += 1
             n_conn.commit()
 
+        close_nutrition_sidecar(demo_db)
+        close_curation_sidecar(demo_db)
         return {
             "db_path": str(demo_db),
             "inserted": inserted,
             "duplicates": duplicates,
             "seeded_nutrition": seeded_nutrition,
+            "seeded_curations": seeded_curations,
+            "seeded_feeds": seeded_feeds,
         }
     finally:
         db.DB_PATH = prev_db
