@@ -47,8 +47,8 @@ _ASCII_TOKEN_RE = re.compile(r"[a-z0-9_+#.-]{2,32}")
 _CJK_SEQ_RE = re.compile(r"[\u4e00-\u9fff]+")
 _MODEL_LOCK = threading.RLock()
 
-# 48 curated cross-lingual (ZH/EN) semantic concept clusters mapped into dims 0..63.
-# Enables zero-download cross-lingual & synonym recall before an ONNX model is configured.
+# 64 curated cross-lingual (ZH/EN) semantic concept clusters mapped into dims 0..63.
+# Spans technical engineering, humanities, cinema, culinary arts, psychology, nature, and daily life.
 _BILINGUAL_CONCEPTS: Tuple[Tuple[int, Tuple[str, ...]], ...] = (
     (0, ("llm", "transformer", "gpt", "大模型", "语言模型", "生成式", "注意力机制", "kv cache", "rag", "agent", "智能体", "prompt", "微调", "lora")),
     (1, ("machine learning", "deep learning", "neural", "机器学习", "深度学习", "神经网络", "梯度", "反向传播", "过拟合", "损失函数", "训练", "数据集", "embedding", "向量")),
@@ -82,6 +82,38 @@ _BILINGUAL_CONCEPTS: Tuple[Tuple[int, Tuple[str, ...]], ...] = (
     (29, ("local-first", "offline", "edge ai", "personal data", "本地优先", "离线", "端侧智能", "个人数据", "本地运行", "零上传")),
     (30, ("anxiety", "rumor", "clickbait", "outrage", "焦虑", "谣言", "标题党", "骂战", "愤怒", "震惊", "崩溃", "负面")),
     (31, ("tutorial", "guide", "documentation", "course", "handbook", "教程", "指南", "官方文档", "课程", "入门", "实战", "手册", "笔记")),
+    (32, ("cinema", "cinematography", "auteur", "montage", "screenplay", "box office", "电影美学", "长镜头", "蒙太奇", "声画", "影评", "院线", "导演", "视听语言")),
+    (33, ("literature", "novel", "poetry", "memoir", "biography", "book review", "文学", "小说", "散文", "诗歌", "书评", "传记", "叙事", "出版", "书单")),
+    (34, ("coffee", "espresso", "pour-over", "roasting", "extraction", "caffeine", "matcha", "咖啡", "手冲", "浓缩", "浅烘", "萃取", "咖啡因", "茶道", "乌龙", "风味轮")),
+    (35, ("cooking", "recipe", "culinary", "fermentation", "maillard", "gastronomy", "baking", "烹饪", "食谱", "发酵", "美拉德", "美食", "厨艺", "食材", "调味", "火候")),
+    (36, ("psychology", "cognition", "neuroscience", "dopamine", "mindfulness", "behavioral", "心理学", "认知科学", "脑科学", "多巴胺", "正念", "行为科学", "情绪调节", "心流")),
+    (37, ("sleep", "circadian", "melatonin", "metabolism", "longevity", "cardiovascular", "睡眠", "昼夜节律", "生物钟", "褪黑素", "新陈代谢", "营养学", "心血管", "免疫力")),
+    (38, ("hiking", "trail", "mountaineering", "cycling", "marathon", "camping", "徒步", "露营", "登山", "骑行", "马拉松", "越野跑", "力量训练", "有氧", "户外装备")),
+    (39, ("photography", "camera", "mirrorless", "aperture", "shutter", "color grading", "lens", "摄影", "相机", "微单", "镜头", "光圈", "快门", "调色", "构图", "胶片")),
+    (40, ("architecture", "urbanism", "bauhaus", "interior", "spatial", "museum", "建筑", "城市规划", "包豪斯", "室内设计", "空间美学", "工业设计", "美术馆", "古建筑")),
+    (41, ("history", "archaeology", "civilization", "dynasty", "archive", "anthropology", "历史", "考古", "文明", "史料", "古籍", "人类学", "博物馆", "碑刻", "近代史")),
+    (42, ("philosophy", "ethics", "epistemology", "phenomenology", "stoicism", "aesthetics", "哲学", "伦理学", "认识论", "现象学", "存在主义", "斯多葛", "美学", "思辨")),
+    (43, ("linguistics", "etymology", "phonetics", "grammar", "translation", "bilingual", "语言学", "词源", "语音", "语法", "翻译", "双语", "外语学习", "词汇", "语料库")),
+    (44, ("ecology", "climate", "biodiversity", "renewable", "solar", "botany", "wildlife", "生态", "气候变化", "生物多样性", "新能源", "光伏", "植物学", "自然观察", "碳中和")),
+    (45, ("astronomy", "astrophysics", "telescope", "spacecraft", "orbit", "exoplanet", "天文", "天体物理", "望远镜", "航天", "火箭", "轨道", "系外行星", "宇宙学", "深空")),
+    (46, ("symphony", "orchestra", "jazz", "vinyl", "synthesizer", "acoustics", "交响乐", "古典音乐", "爵士", "黑胶", "合成器", "声学工程", "配乐", "音色", "混音")),
+    (47, ("painting", "illustration", "sculpture", "contemporary art", "curator", "gallery", "绘画", "插画", "雕塑", "当代艺术", "策展", "画廊", "书法", "版画", "艺术史")),
+    (48, ("travel", "itinerary", "geography", "heritage", "expedition", "island", "旅行", "游记", "地理", "铁道", "古镇", "世界遗产", "风土", "漫步")),
+    (49, ("asset allocation", "etf", "dividend", "compound interest", "portfolio", "budget", "个人理财", "资产配置", "指数基金", "定投", "复利", "债券", "记账", "现金流")),
+    (50, ("copyright", "patent", "antitrust", "compliance", "regulation", "jurisprudence", "法律", "合规", "版权", "知识产权", "专利", "反垄断", "监管政策", "判例")),
+    (51, ("pedagogy", "curriculum", "cognitive load", "spaced repetition", "flashcard", "教育学", "终身学习", "间隔重复", "费曼学习法", "记忆曲线", "课程设计", "读书笔记")),
+    (52, ("mechanical keyboard", "oled", "monitor", "ergonomic", "laptop", "nas", "机械键盘", "显示器", "人体工学", "笔记本", "续航", "路由器", "私有云")),
+    (53, ("electric vehicle", "autonomous driving", "chassis", "aerodynamics", "battery pack", "新能源汽车", "电动车", "自动驾驶", "智能座舱", "底盘", "动力电池", "试驾")),
+    (54, ("sociology", "demographics", "urbanization", "remote work", "burnout", "社会学", "人口结构", "城市化", "远程办公", "职业倦怠", "田野调查", "社会观察")),
+    (55, ("investigative", "documentary", "fact-check", "correspondent", "longform", "深度调查", "纪实", "特稿", "非虚构", "事实核查", "人物专访", "田野纪实")),
+    (56, ("narrative design", "level design", "roguelike", "tabletop", "worldbuilding", "叙事设计", "关卡设计", "桌游", "角色扮演", "世界观设定", "交互叙事")),
+    (57, ("stationery", "fountain pen", "woodworking", "ceramics", "declutter", "文具", "钢笔", "手账", "木工", "陶艺", "手作", "断舍离", "器物")),
+    (58, ("feline", "canine", "veterinary", "animal behavior", "aquarium", "宠物", "猫咪", "狗狗", "动物行为", "兽医", "水族", "伴侣动物")),
+    (59, ("premier league", "nba", "tennis", "badminton", "olympics", "tactics", "战术分析", "足球", "篮球", "网球", "羽毛球", "奥运会", "赛事复盘")),
+    (60, ("infographic", "cartography", "color palette", "visual encoding", "charting", "数据可视化", "信息图", "制图学", "字体排印", "色彩系统", "图表设计")),
+    (61, ("robotics", "actuator", "microcontroller", "esp32", "raspberry pi", "3d printing", "机器人", "嵌入式", "单片机", "树莓派", "无人机", "3d打印", "传感器")),
+    (62, ("sommelier", "vineyard", "whisky", "craft beer", "terroir", "tasting", "风土", "精酿", "威士忌", "葡萄酒", "品鉴", "产地", "发酵风味")),
+    (63, ("information diet", "slow media", "doomscrolling", "algorithmic feed", "digital detox", "信息食谱", "慢阅读", "深层消化", "瀑布流", "信息过载", "情绪盐分", "原切全食")),
 )
 
 

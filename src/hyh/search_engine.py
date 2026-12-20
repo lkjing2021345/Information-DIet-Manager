@@ -688,10 +688,12 @@ def search_items(
         combined = sem_ranked
     else:
         rrf: Dict[int, float] = {}
-        for rank, (item_id, _s) in enumerate(fts_ranked, start=1):
-            rrf[item_id] = rrf.get(item_id, 0.0) + 1.0 / (_RRF_K + rank)
-        for rank, (item_id, _s) in enumerate(sem_ranked, start=1):
-            rrf[item_id] = rrf.get(item_id, 0.0) + 1.0 / (_RRF_K + rank)
+        for rank, (item_id, f_score) in enumerate(fts_ranked, start=1):
+            fts_weight = 1.08 if f_score >= 10.0 else 0.65
+            rrf[item_id] = rrf.get(item_id, 0.0) + fts_weight / (_RRF_K + rank)
+        for rank, (item_id, s_score) in enumerate(sem_ranked, start=1):
+            sem_weight = 1.05 if s_score >= 0.24 else 0.90
+            rrf[item_id] = rrf.get(item_id, 0.0) + sem_weight / (_RRF_K + rank)
         combined = sorted(rrf.items(), key=lambda kv: (-kv[1], -kv[0]))
 
     if not combined:
