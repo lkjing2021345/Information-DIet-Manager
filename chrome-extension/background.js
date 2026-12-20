@@ -36,11 +36,17 @@ async function notifyContent() {
 }
 async function handleMessage(message, sender) {
   if (!message || typeof message.type !== 'string') return { ok: false, reason: 'invalid_message' };
-  const contentMessage = ['CAN_COLLECT', 'INGEST_ITEM', 'RECORD_VISIT'].includes(message.type);
+  const contentMessage = ['CAN_COLLECT', 'INGEST_ITEM', 'RECORD_VISIT', 'CHECK_AMBIENT_NUDGE', 'SNOOZE_AMBIENT_NUDGE'].includes(message.type);
   if (contentMessage ? !isContent(sender) : !isPopup(sender)) return { ok: false, reason: 'unauthorized' };
   await initialize();
   if (message.type === 'RECORD_VISIT') {
     return collector.recordVisit(message.payload);
+  }
+  if (message.type === 'CHECK_AMBIENT_NUDGE') {
+    return collector.evaluateNudge(message.payload);
+  }
+  if (message.type === 'SNOOZE_AMBIENT_NUDGE') {
+    return collector.snoozeNudge(message.payload?.minutes);
   }
   if (contentMessage) {
     // sender.url can remain the original document URL after history.pushState.

@@ -5,6 +5,8 @@
   let lastFlushedDwellMs = 0, lastFlushedScrollPct = null, lastFlushedAt = 0;
   let busy = false, pending = false, timer = null, firstScheduled = 0;
   let lastAttempt = 0, retryDelay = 5000, observedUrl = location.href;
+  let capsuleHost = null, capsuleTimer = null, dismissedForUrl = '';
+  const supportsShadowDom = typeof HTMLElement !== 'undefined' && typeof document.createElement === 'function';
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
   const cleanUrl = value => String(value || '').split('#')[0];
   const CHANNEL_RULES = [
@@ -33,6 +35,63 @@
     if (!acknowledgedUrl || cleanUrl(location.href) !== acknowledgedUrl) return;
     const pct = currentScrollPct();
     if (pct !== null) maxScrollPct = maxScrollPct === null ? pct : Math.max(maxScrollPct, pct);
+  }
+  function removeAmbientCapsule() {
+    if (capsuleTimer) { clearTimeout(capsuleTimer); capsuleTimer = null; }
+    if (capsuleHost) {
+      try { capsuleHost.remove(); } catch { /* ignore detached */ }
+      capsuleHost = null;
+    }
+  }
+  function renderAmbientCapsule(nudge) {
+    if (!supportsShadowDom || !document.documentElement || dismissedForUrl === cleanUrl(location.href)) return;
+    removeAmbientCapsule();
+    const host = document.createElement('div');
+    host.id = 'idm-ambient-focus-host';
+    host.setAttribute('data-idm-capsule', nudge.kind || 'nudge');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const modeNames = { deep_work: '深度攻坚模式', detox: '睡前降噪模式', exploration: '漫游探索模式', balanced: '均衡代谢模式' };
+    const copyText = nudge.kind === 'diet_drift'
+      ? `专注护盾 · 当前处于${modeNames[nudge.mode] || '专注模式'}，留意高频娱乐/社交分心`
+      : `温和呼吸提醒 · 近 10 分钟短促切换 ${nudge.count || 4} 次`;
+    const orbColor = nudge.kind === 'diet_drift' ? '#38bdf8' : '#fbbf24';
+    shadow.innerHTML = `
+      <style>
+        :host { all: initial; position: fixed; top: 16px; right: 16px; z-index: 2147483646; pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif; }
+        .island { pointer-events: auto; display: inline-flex; align-items: center; gap: 10px; max-width: min(440px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 999px; background: rgba(10, 15, 28, 0.82); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), 0 14px 36px -8px rgba(0, 0, 0, 0.55); color: #f8fafc; font-size: 12.5px; line-height: 1.35; animation: island-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; }
+        .orb { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: ${orbColor}; box-shadow: 0 0 10px ${orbColor}; animation: breathe 3.8s ease-in-out infinite; }
+        .msg { font-weight: 540; letter-spacing: -0.01em; }
+        .btn { border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.08); color: #e2e8f0; border-radius: 999px; padding: 3px 9px; font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; transition: background 0.2s ease; }
+        .btn:hover { background: rgba(56, 189, 248, 0.24); border-color: rgba(56, 189, 248, 0.5); color: #fff; }
+        @keyframes island-in { from { opacity: 0; transform: translateY(-10px) scale(0.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
+        @keyframes breathe { 0%, 100% { transform: scale(0.86); opacity: 0.72; } 50% { transform: scale(1.22); opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) { .island, .orb { animation: none !important; } }
+      </style>
+      <div class="island" role="status" aria-live="polite">
+        <span class="orb"></span>
+        <span class="msg"></span>
+        <button type="button" class="btn" id="idm-nudge-snooze">静默 25m</button>
+        <button type="button" class="btn" id="idm-nudge-dismiss" aria-label="关闭提醒">✕</button>
+      </div>
+    `;
+    shadow.querySelector('.msg').textContent = copyText;
+    shadow.getElementById('idm-nudge-snooze').addEventListener('click', () => {
+      dismissedForUrl = cleanUrl(location.href);
+      removeAmbientCapsule();
+      message({ type: 'SNOOZE_AMBIENT_NUDGE', payload: { minutes: 25 } });
+    });
+    shadow.getElementById('idm-nudge-dismiss').addEventListener('click', () => {
+      dismissedForUrl = cleanUrl(location.href);
+      removeAmbientCapsule();
+    });
+    document.documentElement.appendChild(host);
+    capsuleHost = host;
+    capsuleTimer = setTimeout(() => removeAmbientCapsule(), 14000);
+  }
+  async function checkAmbientCapsule(channel) {
+    if (!supportsShadowDom) return;
+    const res = await message({ type: 'CHECK_AMBIENT_NUDGE', payload: { channel } });
+    if (res?.ok && res.show) renderAmbientCapsule(res);
   }
   function message(value) {
     return new Promise(resolve => {
@@ -117,6 +176,7 @@
           lastFlushedDwellMs = 0;
           lastFlushedScrollPct = null;
           lastFlushedAt = Date.now();
+          checkAmbientCapsule(payload.channel);
         }
         retryDelay = 5000;
       } else retry = !['disabled', 'filtered', 'invalid_record', 'invalid_url'].includes(response?.reason);
@@ -131,8 +191,11 @@
       }
     }
   }
-  chrome.runtime.onMessage.addListener(message => {
-    if (message?.type === 'COLLECTION_SETTINGS_CHANGED') schedule(0);
+  chrome.runtime.onMessage.addListener(msg => {
+    if (msg?.type === 'COLLECTION_SETTINGS_CHANGED') {
+      removeAmbientCapsule();
+      schedule(0);
+    }
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

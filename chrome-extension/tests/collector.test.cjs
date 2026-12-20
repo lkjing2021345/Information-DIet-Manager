@@ -283,3 +283,37 @@ test('requestPairing and pollPairing execute PKCE S256 handshake and store colle
   assert.equal((await f.collector.settings()).apiToken, issuedToken);
   assert.equal(f.collector.pairingStatus().pending, false);
 });
+test('evaluateNudge detects rapid shallow switching and diet mode drift, and snoozeNudge silences it', async () => {
+  let pulseMode = 'balanced', pulseRestricted = [];
+  const f = await active({
+    fetchImpl: async url => {
+      if (url.endsWith('/diet/pulse')) {
+        return response({ mode: pulseMode, updated_at: 1, targets: { restricted_channels: pulseRestricted } });
+      }
+      return response({ recorded: 1, matched: true });
+    },
+  });
+  assert.equal((await f.collector.evaluateNudge({ channel: 'edu' })).show, false);
+
+  // 4 shallow bounces (< 15s) trigger rapid_switch nudge
+  for (let i = 1; i <= 4; i++) {
+    await f.collector.recordVisit({ url: `https://example.test/short-${i}`, visitedAt: 1000 + i, activeDwellMs: 5000 });
+  }
+  const rapid = await f.collector.evaluateNudge({ channel: 'edu' });
+  assert.equal(rapid.show, true);
+  assert.equal(rapid.kind, 'rapid_switch');
+  assert.equal(rapid.count, 4);
+
+  // Snooze silences nudges for 25 minutes
+  f.collector.snoozeNudge(25);
+  assert.equal((await f.collector.evaluateNudge({ channel: 'edu' })).show, false);
+
+  // Advance past snooze + 10m window; switch backend diet pulse to deep_work restricting 'ent'
+  f.advance(26 * 60000);
+  pulseMode = 'deep_work';
+  pulseRestricted = ['ent', 'soc'];
+  const drift = await f.collector.evaluateNudge({ channel: 'ent' });
+  assert.equal(drift.show, true);
+  assert.equal(drift.kind, 'diet_drift');
+  assert.equal(drift.mode, 'deep_work');
+});

@@ -7,6 +7,7 @@ globalThis.IDMCollector = (() => {
     enabled: false, endpoint: 'http://127.0.0.1:8000/collect',
     apiToken: '',
     flushIntervalMinutes: 1, maxQueueSize: 300, minTextLength: 80,
+    ambientNudge: true,
     blockedDomains: ['localhost', '127.0.0.1', '::1'],
   });
   const PRIVATE_PARAMS = /^(access_token|refresh_token|id_token|token|code|auth|authorization|password|passwd|api_key|apikey|key|session|sessionid|sid)$/i;
@@ -36,7 +37,7 @@ globalThis.IDMCollector = (() => {
       if (!Object.hasOwn(DEFAULT_SETTINGS, key)) throw failure('invalid_settings');
       result[key] = clone(patch[key]);
     }
-    if (typeof result.enabled !== 'boolean') throw failure('invalid_settings');
+    if (typeof result.enabled !== 'boolean' || typeof result.ambientNudge !== 'boolean') throw failure('invalid_settings');
     result.endpoint = endpoint(result.endpoint);
     if (typeof result.apiToken !== 'string' || (result.apiToken && !/^[A-Za-z0-9_-]{43,128}$/.test(result.apiToken))) throw failure('invalid_token');
     for (const [key, min, max] of [['flushIntervalMinutes', 1, 30], ['maxQueueSize', 1, 1000], ['minTextLength', 20, 500]]) {
@@ -91,6 +92,7 @@ globalThis.IDMCollector = (() => {
   function createCollector({ storage, fetchImpl, clock = Date.now, uuid = () => crypto.randomUUID(),
     random = Math.random, requestTimeoutMs = 10000, batchLimit = 20, batchBudgetMs = 20000, version = 'unknown' }) {
     let serial = Promise.resolve(), flight = null, generation = 0, controller = null, pendingPairing = null;
+    let recentVisits = [], snoozedUntil = 0, cachedPulse = { mode: 'balanced', restrictedChannels: [], fetchedAt: 0 };
     function exclusive(task) {
       const result = serial.then(task);
       serial = result.catch(() => {});
@@ -290,6 +292,10 @@ globalThis.IDMCollector = (() => {
       if (!Number.isSafeInteger(visitedAt) || visitedAt < 0 || visitedAt > 253402300799999) return { ok: false, reason: 'invalid_record' };
       if (!Number.isSafeInteger(activeDwellMs) || activeDwellMs < 1 || activeDwellMs > 86400000) return { ok: false, reason: 'invalid_record' };
       const scroll = raw?.maxScrollPct == null ? null : (Number.isSafeInteger(raw.maxScrollPct) ? Math.max(0, Math.min(100, raw.maxScrollPct)) : null);
+      const now = clock();
+      recentVisits = recentVisits.filter(v => now - v.at <= 600000 && v.visitedAt !== visitedAt);
+      recentVisits.push({ visitedAt, at: now, dwellMs: activeDwellMs });
+      if (recentVisits.length > 30) recentVisits = recentVisits.slice(-30);
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
       try {
@@ -398,10 +404,60 @@ globalThis.IDMCollector = (() => {
         clearTimeout(timer);
       }
     }
+    async function evaluateNudge(raw) {
+      const state = await exclusive(load);
+      const now = clock();
+      if (!state.settings.enabled || !state.settings.ambientNudge || now < snoozedUntil) {
+        return { ok: true, show: false };
+      }
+      const channel = typeof raw?.channel === 'string' ? raw.channel.trim().toLowerCase() : 'web';
+      if (state.settings.apiToken && now - cachedPulse.fetchedAt > 25000) {
+        try {
+          const baseOrigin = new URL(state.settings.endpoint).origin;
+          const ac = new AbortController();
+          const t = setTimeout(() => ac.abort(), Math.min(2500, requestTimeoutMs));
+          try {
+            const res = await fetchImpl(baseOrigin + '/diet/pulse', {
+              method: 'GET',
+              headers: { 'Authorization': 'Bearer ' + state.settings.apiToken },
+              redirect: 'error',
+              credentials: 'omit',
+              signal: ac.signal,
+            });
+            if (res.ok) {
+              const pulse = await res.text().then(txt => JSON.parse(txt)).catch(() => null);
+              if (pulse && typeof pulse.mode === 'string') {
+                cachedPulse = {
+                  mode: pulse.mode,
+                  restrictedChannels: Array.isArray(pulse.targets?.restricted_channels) ? pulse.targets.restricted_channels : [],
+                  fetchedAt: now,
+                };
+              }
+            }
+          } finally {
+            clearTimeout(t);
+          }
+        } catch { /* Offline or unreachable local service: skip diet pulse silently */ }
+      }
+      if (cachedPulse.restrictedChannels.includes(channel)) {
+        return { ok: true, show: true, kind: 'diet_drift', mode: cachedPulse.mode, channel };
+      }
+      recentVisits = recentVisits.filter(v => now - v.at <= 600000);
+      const shallowCount = recentVisits.filter(v => v.dwellMs > 0 && v.dwellMs < 15000).length;
+      if (shallowCount >= 4) {
+        return { ok: true, show: true, kind: 'rapid_switch', count: shallowCount };
+      }
+      return { ok: true, show: false };
+    }
+    function snoozeNudge(minutes = 25) {
+      const mins = Math.max(1, Math.min(180, Number(minutes) || 25));
+      snoozedUntil = clock() + mins * 60000;
+      return { ok: true, snoozedUntil };
+    }
     return {
       initialize: () => exclusive(load),
       settings, updateSettings, enqueue, clear, retryBlocked, status, flush, recordVisit,
-      pairingStatus, requestPairing, pollPairing,
+      pairingStatus, requestPairing, pollPairing, evaluateNudge, snoozeNudge,
     };
   }
   return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, acknowledgement, createCollector };
