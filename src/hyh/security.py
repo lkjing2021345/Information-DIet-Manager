@@ -35,11 +35,14 @@ BODY_LIMITS = {
     "/diet/mode": 1024,
     "/nutrition/config": 4 * 1024,
     "/nutrition/analyze_batch": 2 * 1024,
+    "/collect/feed": 2 * 1024,
+    "/curation/item": 4 * 1024,
 }
 COLLECTOR_ROUTES = frozenset({
     ("/collect", "POST"),
     ("/collect/batch", "POST"),
     ("/collect/visit", "POST"),
+    ("/collect/feed", "POST"),
     ("/diet/pulse", "GET"),
     ("/session", "GET"),
 })

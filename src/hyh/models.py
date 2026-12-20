@@ -137,3 +137,30 @@ class NutritionBatchPayload(BaseModel):
     force: bool = False
 
 
+class FeedTelemetryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: HttpUrl = Field(..., max_length=2048)
+    channel: Optional[str] = Field(default="soc", max_length=32)
+    started_at: int = Field(..., strict=True, ge=0, le=MAX_INGEST_TS)
+    active_dwell_ms: int = Field(..., strict=True, ge=0, le=86_400_000)
+    scroll_bursts: int = Field(default=0, strict=True, ge=0, le=10_000)
+
+
+class FeedTelemetryAck(BaseModel):
+    recorded: int
+    host: str
+
+
+class ItemCurationPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item_id: int = Field(..., strict=True, ge=1, le=2**63 - 1)
+    starred: Optional[bool] = None
+    digestion_override: Optional[Literal["deep", "dismissed"]] = None
+    clear_digestion_override: bool = False
+    custom_category: Optional[str] = Field(default=None, max_length=32)
+    clear_custom_category: bool = False
+    custom_tags: Optional[List[Tag]] = Field(default=None, max_length=8)
+    clear_custom_tags: bool = False
+
+
+

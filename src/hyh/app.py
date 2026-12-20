@@ -75,9 +75,12 @@ from .llm_nutrition import (
 from .models import (
     DesktopExchangePayload,
     DietModePayload,
+    FeedTelemetryAck,
+    FeedTelemetryRequest,
     IngestAck,
     IngestItem,
     IngestRequest,
+    ItemCurationPayload,
     MAX_INGEST_TS,
     NutritionBatchPayload,
     NutritionConfigPayload,
@@ -97,6 +100,16 @@ from .search_engine import (
 )
 from .security import LocalAccessMiddleware, LocalSecurity, process_ownership
 from .static_ui import desktop_mode_enabled, serve_ui_asset
+from .taste_curation import (
+    CurationValidationError,
+    close_curation_sidecar,
+    curation_category_signature,
+    enrich_items_with_curation,
+    get_all_curated_categories,
+    get_curated_category_map,
+    record_feed_session,
+    upsert_item_curation,
+)
 from .training_export import (
     EXPORT_CSV_COLUMNS,
     TRAINING_CSV_COLUMNS,
@@ -419,6 +432,14 @@ def _execute_lsj_pipeline(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         df1 = classifier.batch_predict(
             df[["id", "title", "url", "analysis_text", "channel", "ts"]].copy()
         )
+        curated_cat_map = get_curated_category_map(
+            db.DB_PATH, [int(r["id"]) for r in rows if r.get("id") is not None]
+        )
+        if curated_cat_map and "id" in df1.columns and "category" in df1.columns:
+            df1["category"] = [
+                curated_cat_map.get(int(rid), orig)
+                for rid, orig in zip(df1["id"].tolist(), df1["category"].tolist())
+            ]
         df2 = sentiment.batch_predict(
             df1, text_column="analysis_text", include_emotions=False, batch_size=500
         )
@@ -884,6 +905,7 @@ async def lifespan(_app: FastAPI):
             await work_owner.drain()
             close_search_sidecar(db.DB_PATH)
             close_nutrition_sidecar(db.DB_PATH)
+            close_curation_sidecar(db.DB_PATH)
 
 
 app = FastAPI(
@@ -943,6 +965,27 @@ def _collect_visit_sync(payload: VisitTelemetryRequest) -> VisitTelemetryAck:
 @app.post("/collect/visit", response_model=VisitTelemetryAck)
 async def collect_visit(payload: VisitTelemetryRequest) -> VisitTelemetryAck:
     return await run_owned_sync(_collect_visit_sync, payload=payload)
+
+
+def _collect_feed_sync(payload: FeedTelemetryRequest) -> FeedTelemetryAck:
+    try:
+        res = record_feed_session(
+            db.DB_PATH,
+            url_or_host=str(payload.url),
+            channel=payload.channel,
+            started_at=payload.started_at,
+            active_dwell_ms=payload.active_dwell_ms,
+            scroll_bursts=payload.scroll_bursts,
+            now_ms=_now_ms(),
+        )
+    except CurationValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return FeedTelemetryAck(recorded=int(res["recorded"]), host=str(res["host"]))
+
+
+@app.post("/collect/feed", response_model=FeedTelemetryAck)
+async def collect_feed(payload: FeedTelemetryRequest) -> FeedTelemetryAck:
+    return await run_owned_sync(_collect_feed_sync, payload=payload)
 
 
 @app.post("/import", response_model=IngestAck)
@@ -1070,6 +1113,7 @@ def list_items(
     to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     include_attention: bool = Query(False),
     include_nutrition: bool = Query(False),
+    include_curation: bool = Query(False),
 ) -> Dict[str, Any]:
     if cursor is not None and pagination != "cursor":
         raise HTTPException(400, detail="A cursor requires pagination=cursor.")
@@ -1082,6 +1126,7 @@ def list_items(
     offset = (page - 1) * page_size
     attention_by_id: Dict[int, Dict[str, Any]] = {}
     nutrition_by_id: Dict[int, Dict[str, Any]] = {}
+    curation_by_id: Dict[int, Dict[str, Any]] = {}
     with get_conn() as conn:
         conn.execute("BEGIN")
         where_sql, where_params, filter_hash = _build_items_filter(
@@ -1107,6 +1152,8 @@ def list_items(
             attention_by_id = enrich_items_with_attention(conn, [int(r["id"]) for r in rows])
     if include_nutrition and rows:
         nutrition_by_id = enrich_items_with_nutrition(db.DB_PATH, [int(r["id"]) for r in rows])
+    if include_curation and rows:
+        curation_by_id = enrich_items_with_curation(db.DB_PATH, [int(r["id"]) for r in rows])
     items: List[Dict[str, Any]] = []
     for row in rows:
         item: Dict[str, Any] = dict(row)
@@ -1119,6 +1166,8 @@ def list_items(
             )
         if include_nutrition:
             item["nutrition"] = nutrition_by_id.get(int(item["id"]))
+        if include_curation:
+            item["curation"] = curation_by_id.get(int(item["id"]))
         items.append(item)
     return {**metadata, "items": items}
 
@@ -1133,6 +1182,7 @@ def ranked_search_items(
     from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     include_attention: bool = Query(True),
+    include_curation: bool = Query(False),
 ) -> Dict[str, Any]:
     if from_ts is not None and to_ts is not None and from_ts > to_ts:
         raise HTTPException(400, detail="from_ts cannot be greater than to_ts")
@@ -1160,6 +1210,10 @@ def ranked_search_items(
                     int(item["id"]),
                     {"visit_count": 0, "total_dwell_ms": 0, "max_scroll_pct": None, "last_visited_at": None},
                 )
+    if include_curation and payload["items"]:
+        curation_map = enrich_items_with_curation(db.DB_PATH, [int(r["id"]) for r in payload["items"]])
+        for item in payload["items"]:
+            item["curation"] = curation_map.get(int(item["id"]))
     return payload
 
 
@@ -1391,6 +1445,9 @@ def _run_full_analysis_snapshot(*, force, from_ts, to_ts, limit_rows):
         onnx_sig = active_onnx_analysis_signature(db.DB_PATH)
         if onnx_sig is not None:
             job_key["onnx_models"] = onnx_sig
+        curation_sig = curation_category_signature(db.DB_PATH)
+        if curation_sig is not None:
+            job_key["curation_sig"] = curation_sig
         input_hash = _stable_hash_payload(job_key)
 
         if not force:
@@ -1709,6 +1766,9 @@ def _dashboard_visualization_snapshot(*, days, from_ts, to_ts, limit_rows, force
         onnx_sig = active_onnx_analysis_signature(db.DB_PATH)
         if onnx_sig is not None:
             job_key["onnx_models"] = onnx_sig
+        curation_sig = curation_category_signature(db.DB_PATH)
+        if curation_sig is not None:
+            job_key["curation_sig"] = curation_sig
         input_hash = _stable_hash_payload(job_key)
 
     # Release the read snapshot before writing job/cache metadata.
@@ -2090,6 +2150,37 @@ async def run_batch_nutrition(payload: NutritionBatchPayload) -> Dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
+def _update_item_curation_sync(payload: ItemCurationPayload) -> Dict[str, Any]:
+    with get_conn() as conn:
+        conn.execute("BEGIN")
+        curation = upsert_item_curation(
+            conn,
+            db.DB_PATH,
+            item_id=payload.item_id,
+            starred=payload.starred,
+            digestion_override=payload.digestion_override,
+            clear_digestion_override=payload.clear_digestion_override,
+            custom_category=payload.custom_category,
+            clear_custom_category=payload.clear_custom_category,
+            custom_tags=payload.custom_tags,
+            clear_custom_tags=payload.clear_custom_tags,
+            now_ms=_now_ms(),
+        )
+    return {"curation": curation}
+
+
+@app.post("/curation/item")
+async def update_item_curation(payload: ItemCurationPayload, request: Request) -> Dict[str, Any]:
+    if request.headers.get("X-IDM-Confirm") != "update-curation":
+        raise HTTPException(status_code=400, detail="Explicit operation confirmation required")
+    try:
+        return await run_owned_sync(_update_item_curation_sync, payload=payload)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Record not found") from None
+    except CurationValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 
 @app.get("/", include_in_schema=False)
 @app.get("/index.html", include_in_schema=False)
@@ -2143,7 +2234,7 @@ async def export_lsj_training(
     from_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     to_ts: Optional[int] = Query(None, ge=0, le=MAX_INGEST_TS),
     limit_rows: int = Query(5000, ge=1, le=200000),
-    label_field: str = Query("channel", pattern="^(channel|source)$"),
+    label_field: str = Query("channel", pattern="^(channel|source|curated)$"),
     fmt: str = Query("json", pattern="^(json|jsonl|csv)$"),
     # 新增参数
     bare: bool = Query(True, description="json格式时仅返回数组，适配 data_cleaning.py"),
@@ -2164,9 +2255,12 @@ async def export_lsj_training(
             status_code=400, detail="from_ts cannot be greater than to_ts"
         )
 
+    curated_map = get_all_curated_categories(db.DB_PATH) if label_field == "curated" else None
+
     return await export_io.prepare_export_response(
         transform=lambda rows, budget: _prepare_training_rows(
             rows, budget=budget, label_field=label_field,
+            curated_labels=curated_map,
             exclude_internal=exclude_internal, exclude_auth_pages=exclude_auth_pages,
             exclude_search_pages=exclude_search_pages, dedup_by_input=dedup_by_input,
             max_input_len=max_input_len),

@@ -25,6 +25,7 @@ from .local_inference import (
     embed_texts,
     resolve_onnx_file,
 )
+from .taste_curation import get_curated_category_map
 
 try:
     import pandas as _pd  # type: ignore
@@ -360,11 +361,19 @@ def classify_items_categories(rows: Sequence[Dict[str, Any]], *, db_path: Path) 
     except Exception:
         cls_onnx = None
 
+    curated_cats = get_curated_category_map(
+        db_path,
+        [int(r["id"]) for r in rows if r.get("id") is not None],
+    )
     results: List[str] = []
     unmatched_indices: List[int] = []
     unmatched_inputs: List[str] = []
 
     for idx, r in enumerate(rows):
+        row_id = int(r["id"]) if r.get("id") is not None else -1
+        if row_id in curated_cats:
+            results.append(_CANONICAL_CATEGORY_KEYS.get(curated_cats[row_id].lower(), "other"))
+            continue
         title = str(r.get("title") or "")
         raw_text = r.get("text")
         text = str(raw_text) if raw_text is not None else title
@@ -422,6 +431,10 @@ def execute_local_lightweight_pipeline(
         db_path,
     )
 
+    curated_cats = get_curated_category_map(
+        db_path,
+        [int(r["id"]) for r in rows if r.get("id") is not None],
+    )
     prepared: List[Dict[str, Any]] = []
     unmatched_indices: List[int] = []
     unmatched_inputs: List[str] = []
@@ -429,6 +442,8 @@ def execute_local_lightweight_pipeline(
     embed_inputs: List[str] = []
 
     for idx, r in enumerate(rows):
+        row_id = int(r["id"]) if r.get("id") is not None else -1
+        human_cat = curated_cats.get(row_id)
         title = str(r.get("title") or "")
         raw_text = r.get("text")
         text = str(raw_text) if raw_text is not None else title
@@ -436,7 +451,7 @@ def execute_local_lightweight_pipeline(
         url = str(r.get("url") or "")
         channel = str(r.get("channel") or "unknown")
 
-        rule_cat = _classify_by_rules(url, title, analysis_text)
+        rule_cat = human_cat or _classify_by_rules(url, title, analysis_text)
         if rule_cat is None and cls_onnx is not None:
             unmatched_indices.append(idx)
             unmatched_inputs.append(f"标题: {title.strip()} [SEP] URL: {url.strip()}" if url.strip() else title.strip())

@@ -136,8 +136,17 @@ def prepare_training_rows(
     exclude_search_pages: bool,
     dedup_by_input: bool,
     max_input_len: int,
+    curated_labels: Optional[Dict[int, str]] = None,
 ) -> Iterable[Dict[str, Any]]:
     for r in rows:
+        row_id = int(r["id"]) if r.get("id") is not None else -1
+        if label_field == "curated":
+            if not curated_labels or row_id not in curated_labels:
+                continue
+            resolved_label = curated_labels[row_id]
+        else:
+            resolved_label = _clean_optional_str(r.get(label_field)) or "unknown"
+
         url = str(r.get("url") or "")
         title = _clean_optional_str(r.get("title")) or ""
         text = _clean_optional_str(r.get("text")) or title
@@ -155,7 +164,7 @@ def prepare_training_rows(
         if len(input_text) > max_input_len:
             input_text = input_text[:max_input_len]
 
-        label = _clean_optional_str(r.get(label_field)) or "unknown"
+        label = resolved_label
 
         if dedup_by_input:
             key = normalize_text("", input_text)
