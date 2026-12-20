@@ -129,6 +129,14 @@ globalThis.IDMCollector = (() => {
     function mutate(action) {
       return exclusive(async () => { const state = await load(); const result = action(state); await storage.set({ [STATE_KEY]: state }); return clone(result); });
     }
+    function mutateIf(action) {
+      return exclusive(async () => {
+        const state = await load();
+        const outcome = action(state);
+        if (outcome.persist) await storage.set({ [STATE_KEY]: state });
+        return clone(outcome.value);
+      });
+    }
     function cancel() { generation++; controller?.abort(); }
     async function settings() { return exclusive(async () => clone((await load()).settings)); }
     async function updateSettings(patch) {
@@ -180,17 +188,19 @@ globalThis.IDMCollector = (() => {
     async function performFlush(force) {
       const startedAt = clock(), epoch = generation, attempted = new Set();
       const result = { ok: true, inserted: 0, duplicates: 0, failed: 0, attempted: 0, cancelled: false };
-      await mutate(state => { state.stats.lastFlushAt = clock(); return null; });
+      let markedFlushAt = false;
       while (result.attempted < batchLimit && clock() - startedAt < batchBudgetMs) {
-        const candidate = await mutate(state => {
-          if (epoch !== generation || !state.settings.enabled || !state.settings.apiToken) return null;
+        const candidate = await mutateIf(state => {
+          let persist = false;
+          if (!markedFlushAt) { state.stats.lastFlushAt = startedAt; markedFlushAt = true; persist = true; }
+          if (epoch !== generation || !state.settings.enabled || !state.settings.apiToken) return { persist, value: null };
           endpoint(state.settings.endpoint);
           const entry = state.queue.find(item => !item.blocked && (force || item.nextAttemptAt <= clock()) && !attempted.has(item.id));
-          if (!entry) return null;
+          if (!entry) return { persist, value: null };
           entry.attempts++;
           const delay = Math.min(3600000, 5000 * 2 ** Math.min(entry.attempts - 1, 10));
           entry.nextAttemptAt = clock() + delay + Math.floor(random() * delay * 0.2);
-          return { entry, endpoint: state.settings.endpoint, apiToken: state.settings.apiToken };
+          return { persist: true, value: { entry, endpoint: state.settings.endpoint, apiToken: state.settings.apiToken } };
         });
         if (!candidate || epoch !== generation) break;
         attempted.add(candidate.entry.id); result.attempted++;
@@ -252,7 +262,43 @@ globalThis.IDMCollector = (() => {
       flight = performFlush(force).finally(() => { flight = null; });
       return flight;
     }
-    return { initialize: () => exclusive(load), settings, updateSettings, enqueue, clear, retryBlocked, status, flush };
+    async function recordVisit(raw) {
+      const state = await exclusive(load);
+      if (!state.settings.enabled) return { ok: false, reason: 'disabled' };
+      if (!state.settings.apiToken) return { ok: false, reason: 'not_paired' };
+      let url, targetUrl;
+      try {
+        url = normalizeUrl(raw?.url);
+        const parsed = new URL(endpoint(state.settings.endpoint));
+        parsed.pathname = '/collect/visit';
+        targetUrl = parsed.href;
+      } catch {
+        return { ok: false, reason: 'invalid_url' };
+      }
+      if (!allowedUrl(url, state.settings)) return { ok: false, reason: 'filtered' };
+      const visitedAt = raw?.visitedAt, activeDwellMs = raw?.activeDwellMs;
+      if (!Number.isSafeInteger(visitedAt) || visitedAt < 0 || visitedAt > 253402300799999) return { ok: false, reason: 'invalid_record' };
+      if (!Number.isSafeInteger(activeDwellMs) || activeDwellMs < 1 || activeDwellMs > 86400000) return { ok: false, reason: 'invalid_record' };
+      const scroll = raw?.maxScrollPct == null ? null : (Number.isSafeInteger(raw.maxScrollPct) ? Math.max(0, Math.min(100, raw.maxScrollPct)) : null);
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.settings.apiToken },
+          body: JSON.stringify({ url, visited_at: visitedAt, active_dwell_ms: activeDwellMs, max_scroll_pct: scroll }),
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ac.signal,
+        });
+        return { ok: res.ok, reason: res.ok ? 'recorded' : `http_${res.status}` };
+      } catch {
+        return { ok: false, reason: 'network_error' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { initialize: () => exclusive(load), settings, updateSettings, enqueue, clear, retryBlocked, status, flush, recordVisit };
   }
   return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, acknowledgement, createCollector };
 })();

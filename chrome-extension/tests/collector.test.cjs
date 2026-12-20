@@ -208,3 +208,44 @@ test('collector sends scoped key in header, hides it from status and recovers af
   assert.equal(sentKey, 'Bearer ' + 'd'.repeat(43));
   await assert.rejects(f.collector.updateSettings({ apiToken: 'short' }), /invalid_token/);
 });
+test('idle flush coalesces storage writes instead of rewriting unchanged empty state repeatedly', async () => {
+  let setCalls = 0;
+  const base = memory();
+  const counted = {
+    get: keys => base.get(keys),
+    remove: keys => base.remove(keys),
+    data: () => base.data(),
+    async set(update) { setCalls++; return base.set(update); },
+  };
+  const f = await active({ storage: counted });
+  setCalls = 0;
+  const res = await f.collector.flush();
+  assert.equal(res.empty, true);
+  assert.ok(setCalls <= 2);
+});
+test('recordVisit posts sanitized active dwell telemetry to /collect/visit without mutating queue', async () => {
+  let seenUrl, seenBody;
+  const f = await active({
+    fetchImpl: async (url, options) => {
+      seenUrl = url;
+      seenBody = JSON.parse(options.body);
+      return response({ recorded: 1, matched: true });
+    },
+  });
+  const ok = await f.collector.recordVisit({
+    url: 'https://github.com/org/repo?token=secret#section',
+    visitedAt: 1790208000000,
+    activeDwellMs: 42000,
+    maxScrollPct: 84,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(seenUrl, 'http://127.0.0.1:8000/collect/visit');
+  assert.deepEqual(seenBody, {
+    url: 'https://github.com/org/repo',
+    visited_at: 1790208000000,
+    active_dwell_ms: 42000,
+    max_scroll_pct: 84,
+  });
+  assert.equal((await f.collector.status()).queueSize, 0);
+  assert.equal((await f.collector.recordVisit({ url: 'http://127.0.0.1/local', visitedAt: 1, activeDwellMs: 2000 })).reason, 'filtered');
+});
