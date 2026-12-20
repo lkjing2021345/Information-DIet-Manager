@@ -92,6 +92,10 @@ logs/
 *.db.lock
 *.sqlite.lock
 *.sqlite3.lock
+*.fts5
+*.fts5-wal
+*.fts5-shm
+*.fts5-journal
 credentials.json
 credentials.json.new
 *.credentials.json

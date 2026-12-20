@@ -16,7 +16,9 @@
   </section>
   <section class="card" aria-label="采集设置">
     <label for="apiToken">本机采集密钥（collector_token）</label>
-    <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="从本机密钥文件复制采集密钥">
+    <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="可一键握手配对，或手动复制采集密钥">
+    <button id="pairBtn" type="button">一键请求本机握手配对</button>
+    <p id="pairHint" class="hint"></p>
     <p class="hint">只填写采集密钥。它保存在扩展的受限存储中，不授予读取、删除或恢复数据的权限。</p>
     <label for="endpoint">本机接口地址</label>
     <input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/collect">

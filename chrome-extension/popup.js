@@ -9,6 +9,7 @@ const reasons = {
   invalid_storage: '本地队列格式异常，未覆盖已有数据', storage_error: '本地存储或扩展操作失败，请重试',
   unauthorized: '此页面无权执行该操作', network_error: '连接失败或超时，记录保留并等待重试',
   migrated_settings_reset: '旧配置部分无效，已暂停并恢复有效默认值；请检查配置再开启',
+  pairing_rejected: '本机已拒绝本次配对请求', pairing_expired: '配对请求已过期，请重新点击一键配对',
 };
 function explain(reason) { return reasons[reason] || (/^http_\d+$/.test(reason || '') ? '服务返回 HTTP ' + reason.slice(5) : reason || '未知错误'); }
 function request(type, payload) {
@@ -23,7 +24,7 @@ function request(type, payload) {
 let enabled = false;
 const operations = new Set();
 function updateButtons() {
-  for (const id of ['toggleBtn', 'saveBtn']) $(id).disabled = operations.has('settings');
+  for (const id of ['toggleBtn', 'saveBtn', 'pairBtn']) $(id).disabled = operations.has('settings');
   for (const id of ['flushBtn', 'retryBtn']) $(id).disabled = operations.has('sync');
   $('clearBtn').disabled = operations.has('clear');
 }
@@ -81,6 +82,28 @@ $('saveBtn').addEventListener('click', () => action(async () => {
   }));
   $('result').textContent = '配置已保存。';
 }));
+$('pairBtn').addEventListener('click', () => action(async () => {
+  const res = await request('REQUEST_PAIRING', { endpoint: $('endpoint').value.trim() });
+  if (!res.ok) throw new Error(explain(res.reason));
+  $('pairHint').textContent = '请在桌面端弹窗或网页控制台点击允许配对 · 校验码：' + res.verificationCode;
+  $('result').textContent = '配对请求已发出（校验码 ' + res.verificationCode + '），等待本机确认…';
+}));
+async function checkPendingPairing() {
+  const st = await request('PAIRING_STATUS').catch(() => null);
+  if (!st?.ok || !st.pending) return;
+  $('pairHint').textContent = '等待本机确认配对 · 校验码：' + st.verificationCode;
+  const claim = await request('POLL_PAIRING').catch(() => null);
+  if (!claim) return;
+  if (claim.ok && claim.status === 'approved') {
+    populate(claim.settings);
+    $('pairHint').textContent = '已完成本机一键握手配对！';
+    $('result').textContent = '配对成功，采集密钥已自动写入受限存储。';
+    await refresh();
+  } else if (!claim.ok && claim.reason !== 'network_error') {
+    $('pairHint').textContent = '';
+    $('result').textContent = explain(claim.reason);
+  }
+}
 for (const [id, type] of [['flushBtn', 'FLUSH_NOW'], ['retryBtn', 'RETRY_BLOCKED']]) {
   $(id).addEventListener('click', () => action(async () => {
     $('result').textContent = '正在等待服务确认…';
@@ -104,4 +127,7 @@ $('clearBtn').addEventListener('click', () => action(async () => {
     populate(response.settings); await refresh();
   } catch (error) { $('result').textContent = error.message; }
 })();
-setInterval(() => { refresh().catch(error => { $('result').textContent = error.message; }); }, 2000);
+setInterval(() => {
+  checkPendingPairing().catch(() => {});
+  refresh().catch(error => { $('result').textContent = error.message; });
+}, 2000);

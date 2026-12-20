@@ -36,9 +36,12 @@ async function notifyContent() {
 }
 async function handleMessage(message, sender) {
   if (!message || typeof message.type !== 'string') return { ok: false, reason: 'invalid_message' };
-  const contentMessage = ['CAN_COLLECT', 'INGEST_ITEM'].includes(message.type);
+  const contentMessage = ['CAN_COLLECT', 'INGEST_ITEM', 'RECORD_VISIT'].includes(message.type);
   if (contentMessage ? !isContent(sender) : !isPopup(sender)) return { ok: false, reason: 'unauthorized' };
   await initialize();
+  if (message.type === 'RECORD_VISIT') {
+    return collector.recordVisit(message.payload);
+  }
   if (contentMessage) {
     // sender.url can remain the original document URL after history.pushState.
     // Query the browser's current top-level tab URL (host permissions cover this read).
@@ -67,6 +70,16 @@ async function handleMessage(message, sender) {
     case 'FLUSH_NOW': return collector.flush({ force: true });
     case 'RETRY_BLOCKED': await collector.retryBlocked(); return collector.flush({ force: true });
     case 'CLEAR_QUEUE': return collector.clear();
+    case 'PAIRING_STATUS': return { ok: true, ...collector.pairingStatus() };
+    case 'REQUEST_PAIRING': return collector.requestPairing(message.payload?.endpoint);
+    case 'POLL_PAIRING': {
+      const res = await collector.pollPairing();
+      if (res.ok && res.status === 'approved') {
+        await ensureAlarm();
+        await notifyContent();
+      }
+      return res;
+    }
     default: return { ok: false, reason: 'invalid_message' };
   }
 }
