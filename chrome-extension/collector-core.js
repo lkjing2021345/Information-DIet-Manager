@@ -78,9 +78,19 @@ globalThis.IDMCollector = (() => {
     return data && ['inserted', 'duplicates', 'failed'].every(key => Number.isInteger(data[key]) && data[key] >= 0)
       && data.failed === 0 && data.inserted + data.duplicates === 1;
   }
+  function toBase64Url(bytes) {
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  async function sha256Hex(input) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
   function createCollector({ storage, fetchImpl, clock = Date.now, uuid = () => crypto.randomUUID(),
     random = Math.random, requestTimeoutMs = 10000, batchLimit = 20, batchBudgetMs = 20000, version = 'unknown' }) {
-    let serial = Promise.resolve(), flight = null, generation = 0, controller = null;
+    let serial = Promise.resolve(), flight = null, generation = 0, controller = null, pendingPairing = null;
     function exclusive(task) {
       const result = serial.then(task);
       serial = result.catch(() => {});
@@ -298,7 +308,101 @@ globalThis.IDMCollector = (() => {
         clearTimeout(timer);
       }
     }
-    return { initialize: () => exclusive(load), settings, updateSettings, enqueue, clear, retryBlocked, status, flush, recordVisit };
+    function pairingStatus() {
+      if (!pendingPairing || clock() > pendingPairing.expiresAt) {
+        pendingPairing = null;
+        return { pending: false, verificationCode: null };
+      }
+      return { pending: true, verificationCode: pendingPairing.verificationCode };
+    }
+    async function requestPairing(customEndpoint) {
+      const state = await exclusive(load);
+      let collectHref, baseUrl;
+      try {
+        collectHref = endpoint(customEndpoint || state.settings.endpoint);
+        baseUrl = new URL(collectHref).origin;
+      } catch {
+        return { ok: false, reason: 'invalid_endpoint' };
+      }
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      const codeVerifier = toBase64Url(bytes);
+      const codeChallenge = await sha256Hex(codeVerifier);
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(baseUrl + '/pair/request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ client_name: 'IDM Chrome Extension', code_challenge: codeChallenge }),
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ac.signal,
+        });
+        if (!res.ok) return { ok: false, reason: `http_${res.status}` };
+        const data = await res.text().then(raw => JSON.parse(raw)).catch(() => null);
+        if (!data || typeof data.request_id !== 'string' || typeof data.verification_code !== 'string') {
+          return { ok: false, reason: 'invalid_ack' };
+        }
+        const ttlMs = (Number.isInteger(data.expires_in) ? data.expires_in : 120) * 1000;
+        pendingPairing = {
+          requestId: data.request_id,
+          codeVerifier,
+          verificationCode: data.verification_code,
+          baseUrl,
+          collectHref,
+          expiresAt: clock() + ttlMs,
+        };
+        return { ok: true, status: 'pending', verificationCode: data.verification_code };
+      } catch {
+        return { ok: false, reason: 'network_error' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    async function pollPairing() {
+      if (!pendingPairing || clock() > pendingPairing.expiresAt) {
+        pendingPairing = null;
+        return { ok: false, reason: 'pairing_expired' };
+      }
+      const current = { ...pendingPairing };
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), requestTimeoutMs);
+      try {
+        const res = await fetchImpl(current.baseUrl + '/pair/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_id: current.requestId, code_verifier: current.codeVerifier }),
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ac.signal,
+        });
+        if (!res.ok) {
+          pendingPairing = null;
+          return { ok: false, reason: `http_${res.status}` };
+        }
+        const data = await res.text().then(raw => JSON.parse(raw)).catch(() => null);
+        if (!data || typeof data.status !== 'string') return { ok: false, reason: 'invalid_ack' };
+        if (data.status === 'pending') {
+          return { ok: true, status: 'pending', verificationCode: current.verificationCode };
+        }
+        pendingPairing = null;
+        if (data.status === 'approved' && typeof data.collector_token === 'string' && /^[A-Za-z0-9_-]{43,128}$/.test(data.collector_token)) {
+          const settings = await updateSettings({ endpoint: current.collectHref, apiToken: data.collector_token });
+          return { ok: true, status: 'approved', settings };
+        }
+        return { ok: false, reason: data.status === 'rejected' ? 'pairing_rejected' : 'pairing_expired' };
+      } catch {
+        return { ok: false, reason: 'network_error' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return {
+      initialize: () => exclusive(load),
+      settings, updateSettings, enqueue, clear, retryBlocked, status, flush, recordVisit,
+      pairingStatus, requestPairing, pollPairing,
+    };
   }
   return { STATE_KEY, DEFAULT_SETTINGS, normalizeUrl, normalizeItem, validateSettings, allowedUrl, acknowledgement, createCollector };
 })();
