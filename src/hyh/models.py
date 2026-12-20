@@ -77,3 +77,22 @@ class IngestAck(BaseModel):
     inserted: int
     duplicates: int
     failed: int = 0
+
+
+class VisitTelemetryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: HttpUrl = Field(..., max_length=2048)
+    visited_at: int = Field(
+        ..., strict=True, ge=0, le=MAX_INGEST_TS,
+        description="Unix epoch milliseconds identifying the visit session.",
+    )
+    active_dwell_ms: int = Field(
+        ..., strict=True, ge=0, le=86_400_000,
+        description="Cumulative visible active reading duration in milliseconds.",
+    )
+    max_scroll_pct: Optional[int] = Field(default=None, strict=True, ge=0, le=100)
+
+
+class VisitTelemetryAck(BaseModel):
+    recorded: int
+    matched: bool
