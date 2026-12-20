@@ -115,3 +115,57 @@ test('continuous DOM mutations cannot indefinitely postpone initial capture', as
   for (let i = 0; i < 11; i++) { c.mutation(); await c.advance(500); }
   assert.ok(calls >= 1);
 });
+test('Readability extraction clones DOM only once, infers domain channels, and suppresses post-ack mutations', async () => {
+  let now = 100000, nextId = 0, clones = 0, mutation;
+  const timers = new Map(), requests = [];
+  const location = { href: 'https://github.com/org/repo#readme' };
+  const cloned = {
+    querySelectorAll: () => [],
+    querySelector: () => ({ textContent: 'Fallback content before Readability mutates DOM. '.repeat(4) }),
+  };
+  const document = {
+    visibilityState: 'visible', title: 'Repo Guide', documentElement: { lang: 'en' },
+    querySelector: () => null, cloneNode: () => { clones++; return cloned; }, addEventListener() {},
+  };
+  class FakeReadability {
+    constructor(doc) {
+      // Simulate Readability mutating the passed clone before returning empty article text.
+      doc.querySelector = () => null;
+    }
+    parse() { return { title: '', textContent: '' }; }
+  }
+  const chrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: (msg, cb) => {
+        requests.push(msg);
+        cb(msg.type === 'CAN_COLLECT'
+          ? { ok: true, enabled: true, allowed: true, minTextLength: 40 }
+          : { ok: true, reason: 'queued' });
+      },
+    },
+  };
+  class Clock extends Date { static now() { return now; } }
+  vm.runInNewContext(source('content.js'), {
+    chrome, location, document, navigator: { language: 'en' }, Date: Clock, URL,
+    Readability: FakeReadability,
+    window: { addEventListener() {} },
+    MutationObserver: class { constructor(cb) { mutation = cb; } observe() {} },
+    setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, due: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id), setInterval() {},
+  });
+  now += 301;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  assert.equal(clones, 1);
+  const ingest = requests.find(r => r.type === 'INGEST_ITEM');
+  assert.equal(ingest.payload.channel, 'edu');
+  assert.ok(ingest.payload.text.includes('Fallback content'));
+  const requestsAfterAck = requests.length;
+  mutation();
+  now += 5001;
+  for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  await tick();
+  assert.equal(requests.length, requestsAfterAck);
+  assert.equal(clones, 1);
+});

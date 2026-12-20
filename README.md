@@ -45,7 +45,7 @@ src/lsj/                      数据获取、分类、情感、相似度和评�
 docs/                         审查记录与分轮改进说明
 ```
 
-当前源码树不再分发根目录 `node_modules`、废弃根 npm 清单或旧 `src/hyh/data/idm.sqlite3`。现有本机文件仅取消 Git 跟踪，未删除或改写；历史提交仍可能包含它们。安装依赖请使用 `frontend/` 和 `chrome-extension/` 的锁文件，勿打包整个工作目录。路径门禁和发布边界见 [仓库卫生记录](docs/repository-hygiene-2026-10-03.md)。
+当前源码树不再分发根目录 `node_modules`、废弃根 npm 清单或旧 `src/hyh/data/idm.sqlite3`。现有本机文件仅取消 Git 跟踪，未删除或改写；历史提交仍可能包含它们。安装依赖请使用 `frontend/` 和 `chrome-extension/` 的锁文件，勿打包整个工作目录。路径门禁和发布边界见 [仓库卫生记录](docs/archive/2026-10-03/repository-hygiene-2026-10-03.md)。
 
 **旧克隆升级前先备份自有旧库**：上面的保留保证只适用于本次执行清理的工作区。其他旧克隆拉取删除提交时，Git 可能移除未修改的旧跟踪文件；若仍使用 `src/hyh/data/idm.sqlite3`，请先将需要的数据备份到仓库外，再更新并通过 `IDM_DB_PATH` 指向自己的数据库。默认的每用户数据库不在仓库中，不受此 Git 变更影响。
 
@@ -64,7 +64,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe scripts/run_backend.py
 ```
 
-根 `requirements-runtime.txt` / `requirements-test.txt` 是维护者的直接依赖输入；常规安装使用上述完整哈希锁。锁定范围、更新流程及安装与审计集合校验见 [Python 依赖锁说明](docs/python-locks-2026-10-03.md)。已有环境若混入模型或其他工具，请另建干净环境执行验收，不要据此卸载自己的工具。
+根 `requirements-runtime.txt` / `requirements-test.txt` 是维护者的直接依赖输入；常规安装使用上述完整哈希锁。锁定范围、更新流程及安装与审计集合校验见 [Python 依赖锁说明](docs/archive/2026-10-03/python-locks-2026-10-03.md)。已有环境若混入模型或其他工具，请另建干净环境执行验收，不要据此卸载自己的工具。
 
 另开终端启动前端：
 
@@ -78,9 +78,9 @@ npm run dev -- --host 127.0.0.1 --strictPort
 
 默认数据库是 `%LOCALAPPDATA%\InformationDietManager\idm.sqlite3`，密钥文件在旁边，名为 `idm.credentials.json`。父目录会自动创建。可通过 `IDM_DB_PATH` 覆盖路径；请使用当前用户的私有 NTFS 目录，不要使用共享、网络或公开同步目录。Windows 密钥文件仅给当前用户及 SYSTEM 显式权限；SQLite 和下载的备份没有应用层加密。
 
-`LOCALAPPDATA` 缺失或为空白时，默认位置回退至当前用户的 `~/.local/share/InformationDietManager/`。显式设置的 `IDM_DB_PATH` 为空白或指向已有目录会明确报错，不会悄悄改开另一份数据库。初始化语句整体提交或回滚，未知旧表结构不会自动迁移，详见 [数据库路径与初始化](docs/database-initialization-2026-10-03.md)。
+`LOCALAPPDATA` 缺失或为空白时，默认位置回退至当前用户的 `~/.local/share/InformationDietManager/`。显式设置的 `IDM_DB_PATH` 为空白或指向已有目录会明确报错，不会悄悄改开另一份数据库。初始化语句整体提交或回滚，未知旧表结构不会自动迁移，详见 [数据库路径与初始化](docs/archive/2026-10-03/database-initialization-2026-10-03.md)。
 
-数据库不能与派生的进程锁文件重名，例如 `records.lock`；启动和密钥轮换会在创建文件前拒绝这种配置。同目录的 `records.sqlite3` 与 `records.db` 仍共用 `records.lock` 和 `records.credentials.json`，运行独立实例请使用不同文件主名或目录，详见 [锁路径保护与兼容边界](docs/database-lock-paths-2026-10-03.md)。
+数据库不能与派生的进程锁文件重名，例如 `records.lock`；启动和密钥轮换会在创建文件前拒绝这种配置。同目录的 `records.sqlite3` 与 `records.db` 仍共用 `records.lock` 和 `records.credentials.json`，运行独立实例请使用不同文件主名或目录，详见 [锁路径保护与兼容边界](docs/archive/2026-10-03/database-lock-paths-2026-10-03.md)。
 
 前端默认连接 `http://127.0.0.1:8000`；可参考 `frontend/.env.example` 设置 `VITE_API_BASE_URL`，只允许回环地址，修改后重启或重建前端。默认允许的界面来源为 `localhost` / `127.0.0.1` 的 HTTP 5173、4173 端口。如改前端端口，须在启动后端前设置 `IDM_FRONTEND_ORIGINS` 为对应的完整来源，多个值以逗号分隔；不允许通配符或远程来源。使用 `--strictPort` 可避免 Vite 自动换端口造成连接失败。
 
@@ -92,7 +92,7 @@ npm run dev -- --host 127.0.0.1 --strictPort
 
 需要迁移时，先暂停扩展并备份原数据库文件；停止后端，将 `IDM_DB_PATH` 暂时设为旧文件的完整路径，用新后端和新生成的管理密钥下载页面记录备份。再停止后端，移除该环境变量或改成新的私有路径，重启后用新路径对应的管理密钥执行“替换恢复”。恢复会覆盖目标中的全部页面记录。超过 10,000 条 / 20 MiB 或不满足当前字段契约的旧记录会明确拒绝，不能把这一途径视为任意历史数据库的自动迁移工具。
 
-已将三个已知历史 SQL 结构纳入合成升级回归，覆盖数据保留、重复初始化和认证备份；精确版本及未覆盖情况见 [历史数据库结构兼容范围](docs/database-compatibility-2026-10-03.md)。这不保证未知改表或损坏文件可升级。
+已将三个已知历史 SQL 结构纳入合成升级回归，覆盖数据保留、重复初始化和认证备份；精确版本及未覆盖情况见 [历史数据库结构兼容范围](docs/archive/2026-10-03/database-compatibility-2026-10-03.md)。这不保证未知改表或损坏文件可升级。
 
 扩展需在 `chrome://extensions/` 重新加载并保存 `collector_token`。升级保留有效开关和待同步队列；未填密钥时不会发送，已开启的采集仍可能把新记录留在扩展本地。
 
@@ -135,7 +135,7 @@ npm run dev -- --host 127.0.0.1 --strictPort
 
 依赖缺失或分析运行失败时，界面会显示不可用/失败，保留原始记录入口。第二轮已验证合成页面采集到本地数据库的链路；真实模型推理、训练和结论有效性仍未通过验收。
 
-可选模型工具不再覆盖用户的 `HF_ENDPOINT`，也不再将缓存写死到 Administrator 目录。请在启动进程前设置 Hugging Face 缓存/端点环境；默认缓存位于当前用户目录，仅明确准备模型时创建。规则与合成验证范围见 [模型配置修复](docs/model-configuration-2026-10-03.md)。这不代表模型依赖或训练效果已验收。
+可选模型工具不再覆盖用户的 `HF_ENDPOINT`，也不再将缓存写死到 Administrator 目录。请在启动进程前设置 Hugging Face 缓存/端点环境；默认缓存位于当前用户目录，仅明确准备模型时创建。规则与合成验证范围见 [模型配置修复](docs/archive/2026-10-03/model-configuration-2026-10-03.md)。这不代表模型依赖或训练效果已验收。
 
 记录抽屉使用固定范围的游标分页：新采集记录在下一次刷新时加入，删除或恢复会使旧分页失效并重读首屏。实验统计分别披露分类、情感和相邻比较的有效数量；第一条没有前驱，不算作相似度 0。完整口径见 [记录与实验统计契约](docs/display-data-contract.md)。
 
@@ -168,15 +168,15 @@ npm run test:e2e
 
 测试使用临时数据库和合成密钥。模型输出相关契约测试使用合成结果，与真实推理验收分开记录。扩展与前端验收共用 `chrome-extension` 中锁定的 Playwright 和下载的 Chrome for Testing，不会操作日常 Chrome 配置；它们会在系统临时目录保留合成资料，截图和结果分别写入被 Git 忽略的 `output/playwright/round2/` 和 `output/playwright/display-correctness/`。前端浏览器测试会启动临时后端、构建并服务真实生产页面。
 
-Windows CI 会执行上述 Python、扩展与前端单元/浏览器测试及构建，并通过官方服务审计前端、扩展和最小 Python 环境的完整依赖树；查询或解析失败也会阻断。最新结果与后续优先级见 [质量状态](docs/quality-status-2026-11-26.md)；依赖范围见 [依赖审计记录](docs/dependency-security-2026-10-03.md)。历史基线见 [第三轮](docs/round-3-improvements.md)、[第二轮](docs/round-2-improvements.md) 和 [第一轮](docs/round-1-improvements.md)。
+Windows CI 会执行上述 Python、扩展与前端单元/浏览器测试及构建，并通过官方服务审计前端、扩展和最小 Python 环境的完整依赖树；查询或解析失败也会阻断。最新结果与后续优先级见 [质量状态](docs/quality-status-2026-11-26.md)；依赖范围见 [依赖审计记录](docs/archive/2026-10-03/dependency-security-2026-10-03.md)。历史基线见 [第三轮](docs/round-3-improvements.md)、[第二轮](docs/round-2-improvements.md) 和 [第一轮](docs/round-1-improvements.md)。
 
-全部检查通过后，CI 会核对提交与工作区，生成两次离线依赖清单并比较文件哈希，将清单作为该次运行的 `dependency-inventory-<完整提交SHA>` 附件保留 30 天。清单分别列出运行、测试、维护及安装工具的锁定组件，保留输入文件和扩展 Readability 源码的哈希；它不代表正式 SBOM、实际构建产物清单或模型环境验收。范围及本地命令见 [依赖清单说明](docs/dependency-inventory-2026-10-03.md)。
+全部检查通过后，CI 会核对提交与工作区，生成两次离线依赖清单并比较文件哈希，将清单作为该次运行的 `dependency-inventory-<完整提交SHA>` 附件保留 30 天。清单分别列出运行、测试、维护及安装工具的锁定组件，保留输入文件和扩展 Readability 源码的哈希；它不代表正式 SBOM、实际构建产物清单或模型环境验收。范围及本地命令见 [依赖清单说明](docs/archive/2026-10-03/dependency-inventory-2026-10-03.md)。
 
 ## 当前发布边界
 
-本轮完成项、已有工程基础和后续验收条件见 [质量状态与后续清单](docs/quality-status-2026-11-26.md)。导出过滤和 CSV 契约见 [导出说明](docs/export-contract-2026-10-03.md)；大规模导出的内存边界仍待完善。
+本轮完成项、已有工程基础和后续验收条件见 [质量状态与后续清单](docs/quality-status-2026-11-26.md)。导出过滤和 CSV 契约见 [导出说明](docs/archive/2026-10-03/export-contract-2026-10-03.md)；大规模导出的内存边界仍待完善。
 
-当前是本地开发预览，尚未达到严格企业级发布标准。已建立基础采集可靠性、API 访问保护、页面记录删除与事务恢复及自动验收；应用和维护工具分别使用完整哈希锁及审计集合校验。逐站权限、保留周期、重复访问模型、真实算法验收、模型依赖锁定、许可证和发布治理仍未完成。现有安全机制不防御同一用户权限的恶意进程、已被控制的浏览器或操作系统。`/analyze/run` 和 `/dashboard/summary` 统一统计所有已保存页面；`/analyze/run_full` 只保存自身分析窗口，不能覆盖全局数量。前端仍不依赖这三个旧接口，见 [旧统计接口修复](docs/legacy-statistics-2026-10-03.md)。
+当前是本地开发预览，尚未达到严格企业级发布标准。已建立基础采集可靠性、API 访问保护、页面记录删除与事务恢复及自动验收；应用和维护工具分别使用完整哈希锁及审计集合校验。逐站权限、保留周期、重复访问模型、真实算法验收、模型依赖锁定、许可证和发布治理仍未完成。现有安全机制不防御同一用户权限的恶意进程、已被控制的浏览器或操作系统。`/analyze/run` 和 `/dashboard/summary` 统一统计所有已保存页面；`/analyze/run_full` 只保存自身分析窗口，不能覆盖全局数量。前端仍不依赖这三个旧接口，见 [旧统计接口修复](docs/archive/2026-10-03/legacy-statistics-2026-10-03.md)。
 
 仪表盘分析在计算期间不持有数据操作总锁或 SQLite 写锁，采集和删除可继续；删除/恢复导致版本变化时丢弃旧结果并返回 409。真实模型入口共享单任务锁，容量超限仍会返回可重试的 503。旧 `run_full` 仍需要完整样本：缺失比较等验证失败返回 422 和失败任务，不再伪装成功或因该输入条件返回 500；其旧综合评分尚未验收。
 

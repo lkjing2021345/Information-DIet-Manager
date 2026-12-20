@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, HttpUrl, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, field_validator
 
 
 MAX_INGEST_TS = 253402300799999  # 9999-12-31T23:59:59.999Z
@@ -11,6 +11,7 @@ MAX_TAGS = 10
 MAX_TAG_LENGTH = 40
 MAX_META_BYTES = 8192
 MAX_META_DEPTH = 8
+MAX_BATCH_COLLECT_ITEMS = 50
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Tag = Annotated[str, StringConstraints(max_length=MAX_TAG_LENGTH)]
@@ -68,11 +69,11 @@ class IngestItem(BaseModel):
 
 
 class IngestRequest(BaseModel):
-    items: List[IngestItem]
+    model_config = ConfigDict(extra="forbid")
+    items: List[IngestItem] = Field(..., min_length=1, max_length=MAX_BATCH_COLLECT_ITEMS)
 
 
 class IngestAck(BaseModel):
     inserted: int
     duplicates: int
     failed: int = 0
-

@@ -208,3 +208,18 @@ test('collector sends scoped key in header, hides it from status and recovers af
   assert.equal(sentKey, 'Bearer ' + 'd'.repeat(43));
   await assert.rejects(f.collector.updateSettings({ apiToken: 'short' }), /invalid_token/);
 });
+test('idle flush coalesces storage writes instead of rewriting unchanged empty state repeatedly', async () => {
+  let setCalls = 0;
+  const base = memory();
+  const counted = {
+    get: keys => base.get(keys),
+    remove: keys => base.remove(keys),
+    data: () => base.data(),
+    async set(update) { setCalls++; return base.set(update); },
+  };
+  const f = await active({ storage: counted });
+  setCalls = 0;
+  const res = await f.collector.flush();
+  assert.equal(res.empty, true);
+  assert.ok(setCalls <= 2);
+});

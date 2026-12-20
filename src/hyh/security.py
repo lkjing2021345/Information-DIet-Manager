@@ -23,7 +23,13 @@ from .owned_work import WorkOwnerClosed
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43,128}\Z")
 EXTENSION_ORIGIN = r"chrome-extension://[a-p]{32}"
 DEFAULT_ORIGINS = "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173,http://localhost:4173"
-BODY_LIMITS = {"/collect": 64 * 1024, "/import": 10 * 1024 * 1024, "/data/restore": 20 * 1024 * 1024}
+BODY_LIMITS = {
+    "/collect": 64 * 1024,
+    "/collect/batch": 256 * 1024,
+    "/import": 10 * 1024 * 1024,
+    "/data/restore": 20 * 1024 * 1024,
+}
+COLLECTOR_ROUTES = frozenset({("/collect", "POST"), ("/collect/batch", "POST"), ("/session", "GET")})
 EXPORT_PATHS = frozenset({"/export/lsj", "/export/lsj/training", "/data/backup"})
 
 
@@ -98,6 +104,44 @@ foreach ($sid in @($owner, [System.Security.Principal.SecurityIdentifier]::new('
                             creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
     if result.returncode:
         raise RuntimeError("Could not secure credential file permissions; use a private NTFS data directory.")
+
+
+def protect_private_directory(path: Path) -> None:
+    if os.name != "nt":
+        path.chmod(0o700)
+        return
+    system32 = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32"
+    script = """
+$ErrorActionPreference = 'Stop'
+$acl = [System.Security.AccessControl.DirectorySecurity]::new()
+$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl.SetOwner($owner)
+$acl.SetAccessRuleProtection($true, $false)
+$inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+$propagate = [System.Security.AccessControl.PropagationFlags]::None
+foreach ($sid in @($owner, [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', $inherit, $propagate, 'Allow')
+    $acl.AddAccessRule($rule)
+}
+[System.IO.Directory]::SetAccessControl($env:IDM_PRIVATE_DIR, $acl)
+"""
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    result = subprocess.run(
+        [
+            str(system32 / "WindowsPowerShell/v1.0/powershell.exe"),
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            encoded,
+        ],
+        capture_output=True,
+        env={**os.environ, "IDM_PRIVATE_DIR": str(path)},
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        timeout=15,
+    )
+    if result.returncode:
+        raise RuntimeError("Could not secure private directory permissions; use a private NTFS data directory.")
 
 
 def write_new_credentials(path: Path, *, replace: bool = False) -> None:
@@ -216,7 +260,7 @@ class LocalAccessMiddleware:
             if role is None:
                 return await JSONResponse({"detail": "Local access key required"}, status_code=401,
                                           headers={"WWW-Authenticate": "Bearer"})(scope, receive, protected_send)
-            if role == "collector" and (scope["path"], scope["method"]) not in {("/collect", "POST"), ("/session", "GET")}:
+            if role == "collector" and (scope["path"], scope["method"]) not in COLLECTOR_ROUTES:
                 return await JSONResponse({"detail": "Admin access required"}, status_code=403)(scope, receive, protected_send)
             scope["idm_role"] = role
             if work_owner.closing:

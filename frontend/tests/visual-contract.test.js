@@ -151,7 +151,7 @@ test('interface and data-management controls stay inside the original settings p
     'analysis-days', 'analysis-timezone', 'analysis-cache-mode', 'run-summary', 'load-history',
     'import-file', 'import-submit', 'export-view', 'export-format', 'export-download',
     'records-query', 'records-source', 'apply-filter', 'clear-filter',
-    'backup', 'restore-file', 'restore', 'delete-all',
+    'backup-scope', 'restore-mode', 'backup', 'restore-file', 'restore', 'delete-all',
   ]
   for (const id of controls) {
     const matches = walk(root).filter(node => attr(node, 'data-testid') === id)
