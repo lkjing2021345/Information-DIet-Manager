@@ -1,10 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "Information Diet Manager - 本地页面采集",
-  "version": "0.4.0",
+  "name": "Information Diet Manager · 随身信息饮食表",
+  "version": "0.5.0",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",
-  "description": "经用户开启后，将页面标题和正文摘要保存到本机服务",
+  "description": "经用户开启后，在本机静默提纯网页净菜摘要、度量阅读消化节律与瀑布流零嘴时长，零数据上云。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": [
     "storage",
     "alarms"
@@ -17,7 +23,13 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "本地页面采集",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    },
+    "default_title": "随身信息饮食表 (IDM)",
     "default_popup": "popup.html"
   },
   "content_scripts": [

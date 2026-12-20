@@ -77,6 +77,24 @@ export function createLocalApi(base, fetchImpl = fetch) {
       if (response.data?.role !== 'admin') throw new Error('ADMIN_KEY_REQUIRED')
       token = candidate
     },
+    async exchangeDesktopBootstrap(bootstrapCode) {
+      disconnect()
+      if (!/^[A-Za-z0-9_-]{43,128}$/.test(bootstrapCode)) throw new Error('INVALID_BOOTSTRAP')
+      const url = new URL('/desktop/exchange', baseURL)
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        body: JSON.stringify({ bootstrap_code: bootstrapCode }),
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(8000),
+        redirect: 'error',
+        credentials: 'omit',
+        cache: 'no-store',
+      })
+      if (!response.ok) throw new Error('HTTP_' + response.status)
+      const payload = await response.json().catch(() => null)
+      if (typeof payload?.admin_token !== 'string') throw new Error('INVALID_BOOTSTRAP_RESPONSE')
+      await this.pair(payload.admin_token)
+    },
     get: (path, options) => request('GET', path, undefined, options),
     post: (path, data, options) => request('POST', path, data, options),
     delete: (path, options) => request('DELETE', path, undefined, options),

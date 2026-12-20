@@ -1,4 +1,4 @@
--- SQLite schema draft for Information Diet Manager (MVP)
+-- SQLite schema for Information Diet Manager
 
 CREATE TABLE IF NOT EXISTS items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,3 +118,24 @@ ON analysis_jobs (status);
 
 CREATE INDEX IF NOT EXISTS idx_analysis_jobs_input_hash
 ON analysis_jobs (input_hash, item_max_created_at, status);
+
+-- Per-visit attention telemetry (revisits, active visible reading duration, scroll depth)
+CREATE TABLE IF NOT EXISTS page_visits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL,
+    visited_at INTEGER NOT NULL,
+    active_dwell_ms INTEGER NOT NULL DEFAULT 0 CHECK (active_dwell_ms >= 0 AND active_dwell_ms <= 86400000),
+    max_scroll_pct INTEGER CHECK (max_scroll_pct IS NULL OR (max_scroll_pct >= 0 AND max_scroll_pct <= 100)),
+    source TEXT NOT NULL DEFAULT 'plugin' CHECK (source IN ('plugin', 'import')),
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_page_visits_idempotent
+ON page_visits (item_id, visited_at);
+
+CREATE INDEX IF NOT EXISTS idx_page_visits_item_id
+ON page_visits (item_id);
+
+CREATE INDEX IF NOT EXISTS idx_page_visits_visited_at
+ON page_visits (visited_at);
