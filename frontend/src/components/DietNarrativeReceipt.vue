@@ -203,19 +203,24 @@
         </span>
       </button>
 
-      <!-- Stub 4: Domain Nutrition Ratio (Top Deep Source vs. Quick Skim Source) -->
+      <!-- Stub 4: Domain Nutrition Ratio (Top Deep Source vs. Portal Feed / Quick Skim Source) -->
       <div class="receipt-stub static-stub">
         <div class="stub-kicker">
           <span>{{ lang === 'zh' ? '站点注意力流向' : 'Source nutrition' }}</span>
           <span v-if="peakHourTag" class="stub-hour-tag">{{ peakHourTag }}</span>
         </div>
-        <div v-if="domainNutrition.deepDomains.length" class="domain-bars">
-          <div class="dom-row">
+        <div v-if="domainNutrition.deepDomains.length || topFeedHost" class="domain-bars">
+          <div v-if="domainNutrition.deepDomains.length" class="dom-row">
             <span class="dom-dot emerald-bg"></span>
             <span class="dom-name truncate-1">{{ domainNutrition.deepDomains[0].host }}</span>
             <strong class="dom-val">{{ domainNutrition.deepDomains[0].dwellLabel }}</strong>
           </div>
-          <div v-if="domainNutrition.skimDomains.length" class="dom-row">
+          <div v-if="topFeedHost" class="dom-row" data-testid="receipt-feed-host">
+            <span class="dom-dot amber-bg"></span>
+            <span class="dom-name truncate-1">{{ topFeedHost.host }}</span>
+            <span class="dom-skim">{{ lang === 'zh' ? `刷流 ${topFeedHost.dwellLabel}` : `feed ${topFeedHost.dwellLabel}` }}</span>
+          </div>
+          <div v-else-if="domainNutrition.skimDomains.length" class="dom-row">
             <span class="dom-dot amber-bg"></span>
             <span class="dom-name truncate-1">{{ domainNutrition.skimDomains[0].host }}</span>
             <span class="dom-skim">{{ lang === 'zh' ? `均停 ${domainNutrition.skimDomains[0].avgSec}s` : `${domainNutrition.skimDomains[0].avgSec}s avg` }}</span>
@@ -348,7 +353,12 @@ const digestionStats = computed(() => {
       const ms = Math.max(0, Number(item?.attention?.total_dwell_ms || 0))
       const sc = Number(item?.attention?.max_scroll_pct || 0)
       totalMs += ms
-      const tier = classifyDigestionTier({ url: item?.url || '', dwellMs: ms, scrollPct: sc })
+      const tier = classifyDigestionTier({
+        url: item?.url || '',
+        dwellMs: ms,
+        scrollPct: sc,
+        digestionOverride: item?.curation?.digestion_override || null,
+      })
       if (tier === 'deep') {
         deepCount++
       } else if (tier === 'continue') {
@@ -497,6 +507,14 @@ const domainNutrition = computed(() => {
   return { deepDomains, skimDomains }
 })
 
+const topFeedHost = computed(() => {
+  if (props.activeCategory !== 'global') return null
+  const top = props.metabolism?.feed_snacking?.top_hosts?.[0]
+  if (!top?.host || !(Number(top.dwell_ms) > 0)) return null
+  const dwellLabel = formatDwellDuration(Number(top.dwell_ms))
+  return dwellLabel ? { host: String(top.host).replace(/^www\./i, ''), dwellLabel } : null
+})
+
 // Dynamic Editorial Archetype Verdict
 const archetype = computed(() => {
   const deepScore = props.metabolism?.rings?.deep_signal?.score ?? null
@@ -584,11 +602,19 @@ function buildMarkdownSummary() {
     if (domainNutrition.value.deepDomains.length) {
       lines.push(`- 深读站点：${domainNutrition.value.deepDomains.map(d => `${d.host} (${d.dwellLabel})`).join(' · ')}`)
     }
+    const feedMs = Number(props.metabolism?.feed_snacking?.total_dwell_ms || 0)
+    if (feedMs > 0) {
+      lines.push(`- 瀑布流零嘴：${formatDwellDuration(feedMs)}（仅计停留节律，未抓取入正文库）`)
+    }
   } else {
     lines.push(`### ${archetype.value.badge}`)
     lines.push(`> ${archetype.value.headline}`)
     lines.push(`- Pages: ${scopedCount.value}${digestionStats.value.totalDwellText ? ` (${digestionStats.value.totalDwellText})` : ''}`)
     lines.push(`- Cross-topic bridges: ${props.crossBridgeCount}`)
+    const feedMs = Number(props.metabolism?.feed_snacking?.total_dwell_ms || 0)
+    if (feedMs > 0) {
+      lines.push(`- Portal feed snacking: ${formatDwellDuration(feedMs)} (dwell rhythm only)`)
+    }
   }
   return lines.join('\n')
 }

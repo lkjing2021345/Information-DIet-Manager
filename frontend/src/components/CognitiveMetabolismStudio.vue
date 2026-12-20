@@ -87,6 +87,13 @@
             <div class="readout-title-line">
               <span class="readout-pip" :style="{ backgroundColor: ring.solidColor }"></span>
               <span class="readout-name">{{ ring.label }}</span>
+              <span
+                v-if="ring.deltaText"
+                class="ring-delta-chip"
+                :class="ring.delta > 0 ? 'delta-up' : 'delta-down'"
+                :title="ring.deltaTitle"
+                :data-testid="`ring-delta-${ring.id}`"
+              >{{ ring.deltaText }}</span>
               <strong class="readout-score">{{ ring.score !== null ? `${ring.score}%` : '—' }}</strong>
             </div>
             <span class="readout-desc">
@@ -105,9 +112,16 @@
               {{ lang === 'zh' ? '柱体高度反映各时段活跃度，翠绿亮芯代表长文精读占比' : 'Height shows hourly activity; jade core indicates sustained deep reading' }}
             </p>
           </div>
-          <span v-if="liveEqualizerReadout" class="peak-tag" :class="{ 'is-scrubbing': hoveredHour !== null }">
-            {{ liveEqualizerReadout }}
-          </span>
+          <div class="equalizer-badges">
+            <span
+              v-if="feedSnackingPill"
+              class="feed-snack-tag"
+              data-testid="feed-snacking-pill"
+            >{{ feedSnackingPill }}</span>
+            <span v-if="liveEqualizerReadout" class="peak-tag" :class="{ 'is-scrubbing': hoveredHour !== null }">
+              {{ liveEqualizerReadout }}
+            </span>
+          </div>
         </div>
 
         <div class="equalizer-bars" role="list" @mouseleave="hoveredHour = null">
@@ -179,7 +193,9 @@
           data-testid="serendipity-gem"
         >
           <div class="gem-meta-top">
-            <span class="gem-match">{{ t.starResonance }} {{ gem.similarity_pct }}%</span>
+            <span class="gem-match" :class="{ 'is-starred-gem': Boolean(gem.starred) }">
+              {{ gem.starred ? '★ ' : '' }}{{ t.starResonance }} {{ gem.similarity_pct }}%
+            </span>
             <span v-if="gem.domain" class="gem-host">{{ gem.domain }}</span>
           </div>
           <a
@@ -229,6 +245,7 @@ const currentModeDesc = computed(() => (props.lang === 'zh' ? activeModeObj.valu
 
 const ringSpecs = computed(() => {
   const rings = props.metabolism?.rings || {}
+  const wDelta = props.metabolism?.window_delta
   const defs = [
     {
       id: 'deep',
@@ -239,6 +256,7 @@ const ringSpecs = computed(() => {
       sub: props.t.ringDeepSub,
       emptyHint: props.t.ringNoVisits,
       raw: rings.deep_signal,
+      delta: wDelta?.has_baseline ? wDelta.deep_pct_delta : null,
       defaultTarget: 35,
     },
     {
@@ -250,6 +268,7 @@ const ringSpecs = computed(() => {
       sub: props.t.ringCalmSub,
       emptyHint: props.t.ringNoVisits,
       raw: rings.focus_calm,
+      delta: wDelta?.has_baseline ? wDelta.focus_calm_delta : null,
       defaultTarget: 65,
     },
     {
@@ -261,6 +280,7 @@ const ringSpecs = computed(() => {
       sub: props.t.ringEntropySub,
       emptyHint: props.t.ringNoVectors,
       raw: rings.perspective_entropy,
+      delta: null,
       defaultTarget: 50,
     },
   ]
@@ -270,9 +290,16 @@ const ringSpecs = computed(() => {
       : null
     const circumference = +(2 * Math.PI * d.r).toFixed(2)
     const pct = score !== null ? Math.max(0.03, score / 100) : 0
+    const validDelta = typeof d.delta === 'number' && Number.isFinite(d.delta) && Math.abs(d.delta) >= 0.5
+      ? Math.round(d.delta * 10) / 10
+      : null
+    const signedStr = validDelta !== null ? `${validDelta > 0 ? '+' : ''}${validDelta}` : ''
     return {
       ...d,
       score,
+      delta: validDelta,
+      deltaText: validDelta !== null ? `${signedStr}%` : '',
+      deltaTitle: validDelta !== null ? (props.t.deltaVsPrev || '{val}%').replace('{val}', signedStr) : '',
       target: d.raw?.target ?? d.defaultTarget,
       circumference,
       dashOffset: +(circumference * (1 - pct)).toFixed(2),
@@ -289,23 +316,36 @@ const compositeReadinessLabel = computed(() => {
 const normalizedHours = computed(() => {
   const raw = Array.isArray(props.metabolism?.circadian_hours) && props.metabolism.circadian_hours.length === 24
     ? props.metabolism.circadian_hours
-    : Array.from({ length: 24 }, (_, hour) => ({ hour, item_count: 0, visit_count: 0, dwell_ms: 0, deep_dwell_ms: 0 }))
+    : Array.from({ length: 24 }, (_, hour) => ({ hour, item_count: 0, visit_count: 0, dwell_ms: 0, deep_dwell_ms: 0, feed_dwell_ms: 0 }))
 
-  const weights = raw.map(h => (Number(h.dwell_ms || 0) / 1000) + Number(h.item_count || 0) * 25)
+  const weights = raw.map(h => (
+    (Number(h.dwell_ms || 0) / 1000)
+    + (Number(h.feed_dwell_ms || 0) / 1000)
+    + Number(h.item_count || 0) * 25
+  ))
   const maxWeight = Math.max(...weights, 1)
 
   return raw.map((h, idx) => {
     const w = weights[idx]
     const active = w > 0
+    const totalSlotMs = Number(h.dwell_ms || 0) + Number(h.feed_dwell_ms || 0)
     const heightPct = active ? Math.max(16, Math.round((w / maxWeight) * 100)) : 10
-    const deepRatio = h.dwell_ms > 0 ? Math.min(1, Math.max(0, h.deep_dwell_ms / h.dwell_ms)) : 0
+    const deepRatio = totalSlotMs > 0 ? Math.min(1, Math.max(0, Number(h.deep_dwell_ms || 0) / totalSlotMs)) : 0
     const dwellLabel = formatDwellDuration(h.dwell_ms)
+    const feedLabel = formatDwellDuration(h.feed_dwell_ms)
     const hrStr = `${String(h.hour).padStart(2, '0')}:00`
     const tooltip = props.lang === 'zh'
-      ? `${hrStr}：归档 ${h.item_count} 篇${dwellLabel ? `，阅读 ${dwellLabel}` : ''}`
-      : `${hrStr}: ${h.item_count} pages${dwellLabel ? `, ${dwellLabel} read` : ''}`
+      ? `${hrStr}：归档 ${h.item_count} 篇${dwellLabel ? `，阅读 ${dwellLabel}` : ''}${feedLabel ? `，刷流 ${feedLabel}` : ''}`
+      : `${hrStr}: ${h.item_count} pages${dwellLabel ? `, ${dwellLabel} read` : ''}${feedLabel ? `, ${feedLabel} feed` : ''}`
     return { hour: h.hour, active, weight: w, heightPct, deepRatio, tooltip }
   })
+})
+
+const feedSnackingPill = computed(() => {
+  const ms = Number(props.metabolism?.feed_snacking?.total_dwell_ms || 0)
+  const dur = formatDwellDuration(ms)
+  if (!dur || !props.t.feedSnackingBadge) return ''
+  return props.t.feedSnackingBadge.replace('{dur}', dur)
 })
 
 const activePeakSlot = computed(() => {
@@ -440,6 +480,42 @@ const serendipity = computed(() => props.metabolism?.serendipity || [])
   font-size: 0.96rem;
   font-weight: 680;
   color: var(--text-primary);
+}
+.ring-delta-chip {
+  font-size: 0.68rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.ring-delta-chip.delta-up {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+}
+.ring-delta-chip.delta-down {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+}
+.equalizer-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.feed-snack-tag {
+  font-size: 0.72rem;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 9px;
+  border-radius: 999px;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  white-space: nowrap;
+}
+.gem-match.is-starred-gem {
+  color: #fbbf24;
 }
 .readout-desc {
   font-size: 0.75rem;
