@@ -129,6 +129,14 @@ globalThis.IDMCollector = (() => {
     function mutate(action) {
       return exclusive(async () => { const state = await load(); const result = action(state); await storage.set({ [STATE_KEY]: state }); return clone(result); });
     }
+    function mutateIf(action) {
+      return exclusive(async () => {
+        const state = await load();
+        const outcome = action(state);
+        if (outcome.persist) await storage.set({ [STATE_KEY]: state });
+        return clone(outcome.value);
+      });
+    }
     function cancel() { generation++; controller?.abort(); }
     async function settings() { return exclusive(async () => clone((await load()).settings)); }
     async function updateSettings(patch) {
@@ -180,17 +188,19 @@ globalThis.IDMCollector = (() => {
     async function performFlush(force) {
       const startedAt = clock(), epoch = generation, attempted = new Set();
       const result = { ok: true, inserted: 0, duplicates: 0, failed: 0, attempted: 0, cancelled: false };
-      await mutate(state => { state.stats.lastFlushAt = clock(); return null; });
+      let markedFlushAt = false;
       while (result.attempted < batchLimit && clock() - startedAt < batchBudgetMs) {
-        const candidate = await mutate(state => {
-          if (epoch !== generation || !state.settings.enabled || !state.settings.apiToken) return null;
+        const candidate = await mutateIf(state => {
+          let persist = false;
+          if (!markedFlushAt) { state.stats.lastFlushAt = startedAt; markedFlushAt = true; persist = true; }
+          if (epoch !== generation || !state.settings.enabled || !state.settings.apiToken) return { persist, value: null };
           endpoint(state.settings.endpoint);
           const entry = state.queue.find(item => !item.blocked && (force || item.nextAttemptAt <= clock()) && !attempted.has(item.id));
-          if (!entry) return null;
+          if (!entry) return { persist, value: null };
           entry.attempts++;
           const delay = Math.min(3600000, 5000 * 2 ** Math.min(entry.attempts - 1, 10));
           entry.nextAttemptAt = clock() + delay + Math.floor(random() * delay * 0.2);
-          return { entry, endpoint: state.settings.endpoint, apiToken: state.settings.apiToken };
+          return { persist: true, value: { entry, endpoint: state.settings.endpoint, apiToken: state.settings.apiToken } };
         });
         if (!candidate || epoch !== generation) break;
         attempted.add(candidate.entry.id); result.attempted++;
