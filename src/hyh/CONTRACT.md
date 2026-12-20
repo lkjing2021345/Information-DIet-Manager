@@ -56,7 +56,7 @@ Backend normalization:
 - Use the single-process loopback launcher `python scripts/run_backend.py`; the app also checks the actual peer IP, `Host`, and `Origin`. An OS file lock rejects another IDM API process using the same database.
 - `GET /health` is the only unauthenticated endpoint and returns only `{"status":"ok"}`. Local peer/Host/Origin checks still apply. It indicates process availability, not that analysis or all storage operations are healthy.
 - All other routes require `Authorization: Bearer <key>`. Keys in cookies or query parameters are not accepted. Invalid/missing keys return `401`; insufficient scope returns `403`.
-- The **collector** key can only `POST /collect`, `POST /collect/batch`, `POST /collect/visit`, `GET /diet/pulse` and `GET /session`. The **admin** key can use all data and analysis routes. `GET /session` returns `{"role":"admin"}` or `{"role":"collector"}`.
+- The **collector** key can only `POST /collect`, `POST /collect/batch`, `POST /collect/visit`, `POST /collect/feed`, `GET /diet/pulse` and `GET /session`. The **admin** key can use all data and analysis routes. `GET /session` returns `{"role":"admin"}` or `{"role":"collector"}`.
 - Keys are generated from separate 32-byte random values and loaded at process startup. Default credentials live beside the database as `idm.credentials.json`; logs print the path only. Optional environment keys must both be present, distinct, and 43–128 ASCII URL-safe characters. Empty or partial configuration stops startup.
 - Default exact browser origins: `http://127.0.0.1:5173`, `http://localhost:5173`, `http://127.0.0.1:4173`, `http://localhost:4173`. `IDM_FRONTEND_ORIGINS` can replace these with comma-separated exact loopback origins. Chrome extension origins must match `chrome-extension://[a-p]{32}`; knowing an extension ID does not bypass key authentication.
 - CORS permits GET/POST/DELETE and Authorization/Content-Type/X-IDM-Confirm headers. Credential cookies are disabled. Allowed preflight requests do not require a key; subsequent data requests do.
@@ -88,6 +88,17 @@ Backend normalization:
   - resolves normalized sanitized `url` to an existing `items.id` and idempotently upserts `(item_id, visited_at)` in `page_visits` using monotonic `MAX(active_dwell_ms)` and `MAX(max_scroll_pct)`
   - returns `{"recorded": 1, "matched": true}` when matched, or `{"recorded": 0, "matched": false}` without creating orphan rows when the URL is absent
 
+- `POST /collect/feed`
+  - body: `{"url_or_host": str, "channel": str | null, "started_at": int, "active_dwell_ms": int, "scroll_bursts": int}` (`2 KiB` body limit; `active_dwell_ms` in `0..86400000`, `scroll_bursts` in `0..10000`)
+  - accessible to both **collector** and **admin** keys
+  - strips paths, queries, fragments and userinfo at the service boundary so only the sanitized public domain (`host`) plus foreground dwell and scroll bursts are persisted in `<db>.curation.sqlite3` (`feed_sessions`), never creating archive records in `items`
+  - returns `{"recorded": 1 | 0, "host": "<sanitized-host>"}`
+
+- `POST /curation/item`
+  - body: `{"item_id": int, "starred"?: bool, "digestion_override"?: "deep" | "dismissed" | null, "clear_digestion_override"?: bool, "custom_category"?: "Learning"|"Entertainment"|"News"|"Social"|"Tools"|"Shopping"|"Other"|null, "clear_custom_category"?: bool, "custom_tags"?: [str]|null, "clear_custom_tags"?: bool}`
+  - **admin** scope only (`4 KiB` body limit), requires `X-IDM-Confirm: update-curation`
+  - persists user taste curation in `<db>.curation.sqlite3` (`item_curation`), automatically evicted on single-item delete, full clear, and replace-mode restore; `custom_category` acts as a Priority-0 override in visualization and full-analysis pipelines and invalidates cached category payloads via `curation_sig`
+
 - `POST /import`
   - body: `multipart/form-data` file (`csv/json/jsonl`)
   - response: `{"inserted": n, "duplicates": m, "failed": k}`
@@ -97,12 +108,13 @@ Backend normalization:
 
 - `GET /items?page=1&page_size=20`
   - legacy offset pagination; each response is internally consistent, but separate pages can shift under concurrent writes
-- `GET /items?pagination=cursor&page_size=50&cursor=...&q=&source=&channel=&from_ts=&to_ts=&include_attention=false&include_nutrition=false`
+- `GET /items?pagination=cursor&page_size=50&cursor=...&q=&source=&channel=&from_ts=&to_ts=&include_attention=false&include_nutrition=false&include_curation=false`
   - omit `cursor` for the first page; return `page`, `page_size`, `total`, `items`, `pagination: "cursor"`, `snapshot_at`, `has_more` and nullable `next_cursor`
   - optional filters (`q` escaped substring across `title`/`url`/`text` pre-filtered via a derived `<db>.fts5` trigram/bigram index, `source` in `plugin|import`, `channel`, `from_ts`, `to_ts`) apply consistently to both cursor and legacy offset modes; active filters are cryptographically bound into the cursor and changing filters mid-cursor returns `400`
   - when `include_attention=true`, each returned item includes `attention: {visit_count, total_dwell_ms, max_scroll_pct, last_visited_at}` aggregated from `page_visits`
   - when `include_nutrition=true`, each returned item includes `nutrition` (either the cached experimental Nutrition Facts Label from `<db>.nutrition.sqlite3` or `null` when unanalyzed)
-- `GET /items/search?q=...&mode=hybrid|fts|semantic&limit=20&source=&channel=&from_ts=&to_ts=&include_attention=true`
+  - when `include_curation=true`, each returned item includes `curation` (`{item_id, starred, digestion_override, custom_category, custom_tags, updated_at}` from `<db>.curation.sqlite3` or `null`)
+- `GET /items/search?q=...&mode=hybrid|fts|semantic&limit=20&source=&channel=&from_ts=&to_ts=&include_attention=true&include_curation=false`
   - ranked retrieval combining derived SQLite FTS5 BM25 (`fts`), local semantic vector cosine similarity (`semantic` using active ONNX Runtime embedder or built-in 256-d `hybrid-concept-v2`), or Reciprocal Rank Fusion (`hybrid`), returning `embedding_model` and `search_meta` (`score`, `fts_score`, `semantic_score`, `match_type`) per item
 - `GET /items/{item_id}/similar?limit=5`
   - returns `{item_id, items}` with the top semantically similar saved pages (`similarity_score`), or `404` if `item_id` does not exist
@@ -115,7 +127,7 @@ Backend normalization:
 - `POST /desktop/exchange` & Single-Process Static UI (`IDM_SERVE_FRONTEND=1`, `IDM_DESKTOP_MODE=1`)
   - when `IDM_SERVE_FRONTEND=1`, `GET /` and `/assets/*` serve compiled `frontend/dist` from the same Uvicorn process; when `IDM_DESKTOP_MODE=1`, `/desktop/exchange` exchanges a single-use 45s loopback bootstrap nonce for an in-memory admin session without placing capability keys in URLs or storage
 - `GET /dashboard/metabolism?days=7&tz_offset_minutes=0&diet_mode=` & `POST /diet/mode` & `GET /diet/pulse`
-  - `/dashboard/metabolism` (**admin** scope) returns 3-ring cognitive metabolism metrics (`deep_signal`, `focus_calm`, `perspective_entropy` preserving `null` when unmeasured), 24-hour circadian buckets (`circadian_hours`), deterministic 256-d PCA semantic constellation (`constellation`), and historical serendipity gems (`serendipity`)
+  - `/dashboard/metabolism` (**admin** scope) returns 3-ring cognitive metabolism metrics (`deep_signal`, `focus_calm`, `perspective_entropy` preserving `null` when unmeasured), week-over-week rhythm comparison (`window_delta`), portal feed snacking summary (`feed_snacking`), 24-hour circadian buckets (`circadian_hours`), deterministic 256-d PCA semantic constellation (`constellation`), and historical serendipity gems (`serendipity`)
   - `POST /diet/mode` (**admin** scope, body `{"mode": "balanced|deep_work|exploration|detox"}`) updates the active diet prescription policy; `GET /diet/pulse` (**collector** or **admin** scope) exposes only the non-private active mode and thresholds so the browser extension Dynamic Island capsule can enforce focus drift rules without reading private records
 - `GET /nutrition/config?probe_ollama=false` & `POST /nutrition/config` & `POST /nutrition/analyze/{item_id}?force=false` & `POST /nutrition/analyze_batch`
   - **admin**-only optional AI Nutritionist sidecar (`collector_token` receives `403`); defaults to `provider: "disabled"` (zero network requests)
@@ -263,7 +275,7 @@ Historical job/result/history reads return `409` with `detail.code: "stored_anal
 
 ### 3.5 Programmatic data export (admin only)
 - `GET /export/lsj?view=analysis|raw&fmt=json|jsonl|csv` exports the selected saved-page fields without the training privacy filter.
-- `GET /export/lsj/training?fmt=json|jsonl|csv` returns training rows with `input,label,ts,url,title,source`; existing whitespace normalization, maximum input length and deduplication remain in effect.
+- `GET /export/lsj/training?fmt=json|jsonl|csv&label_field=channel|curated` returns training rows with `input,label,ts,url,title,source`; when `label_field=curated`, only records with an explicit human-verified `custom_category` in `<db>.curation.sqlite3` are exported as gold-standard fine-tuning labels; existing whitespace normalization, maximum input length and deduplication remain in effect.
 - Training defaults to `exclude_internal=true`: local domain names and non-public, multicast, reserved or site-local IP literals are excluded. IPv4-mapped IPv6 addresses use the embedded IPv4 classification; trailing domain dots are normalized. Disabling the option preserves those records.
 - This filter performs no DNS lookup or network request. It is not anonymization and does not detect private content in a public URL's path, query or text.
 - CSV column order is fixed for each view; zero-row results include the same header as nonempty results. CSV escaping preserves original values, including text beginning with formula characters; these exports target programmatic readers, not execution as spreadsheet formulas.
