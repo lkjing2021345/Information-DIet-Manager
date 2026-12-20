@@ -101,6 +101,7 @@ async function run() {
   assert.ok(chartBounds[0].x < chartBounds[1].x && Math.abs(chartBounds[0].y - chartBounds[1].y) < 2);
   assert.ok(chartBounds[1].width > chartBounds[0].width, 'Asymmetric 5:7 Apple Bento top row verified');
   assert.ok(chartBounds[2].y > chartBounds[0].y && Math.abs(chartBounds[2].x - chartBounds[0].x) < 2);
+  assert.equal(await page.getByTestId('cold-start-onboarding').count(), 0, 'Cold-start strip stays hidden while disconnected');
   await page.screenshot({ path: path.join(artifacts, 'disconnected.png'), fullPage: true });
   pass('Spatial Liquid Glass Bento page renders disconnected with ambient particle field; no private records loaded');
 
@@ -168,6 +169,8 @@ async function run() {
   for (const control of ['disconnect', ...vaultControls]) {
     assert.equal(await page.getByTestId(control).isVisible(), false);
   }
+  assert.equal(await page.getByTestId('cold-start-onboarding').isVisible(), true, 'Cold-start first-day onboarding strip renders when unlocked before snapshot');
+  assert.ok((await page.getByTestId('cold-start-onboarding').textContent()).includes('2 / 5'), 'Cold-start strip shows honest 2 / 5 capsule progress');
   await page.screenshot({ path: path.join(artifacts, 'connected-home.png'), fullPage: true });
   pass('segmented Preferences tabs isolate connection and Data Vault controls off the home canvas');
 
@@ -240,6 +243,8 @@ async function run() {
   await page.route(api + '/dashboard/visualization?**', route => route.fulfill({ json: visualizationFixture }));
   await page.getByTestId('run-analysis').click();
   await until(async () => (await page.getByTestId('analysis-status').textContent()).includes('实验统计已生成'), 'fixture analysis rendering');
+  assert.equal(await page.getByTestId('cold-start-onboarding').count(), 0, 'Cold-start strip yields to Diet Narrative Receipt once snapshot is ready');
+  assert.equal(await page.getByTestId('diet-narrative-receipt').isVisible(), true);
   assert.equal(await page.getByTestId('provenance-panel').isVisible(), false, 'Verbose provenance collapsed by default for clean Hero');
   await page.getByTestId('provenance-toggle').click();
   assert.equal(await page.getByTestId('provenance-panel').isVisible(), true, 'Provenance drawer expands on click');
@@ -734,6 +739,59 @@ async function run() {
   await until(async () => (await page.getByTestId('data-result').textContent()).includes('256d'), 'embeddings reindex completed');
   await page.getByTestId('load-history').click();
   await until(async () => (await page.getByTestId('analysis-history').textContent()).includes('#'), 'analysis history loaded');
+
+  // Verify Optional Sidecar AI Nutritionist (Local Ollama) in real browser + RecordsDrawer Nutrition Facts Card
+  const ollamaStub = http.createServer((req, res) => {
+    if (req.url === '/api/tags') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ models: [{ name: 'qwen2.5:3b' }] }));
+      return;
+    }
+    if (req.url === '/api/chat') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              diet_quality: 'whole_food',
+              sodium_level: 10,
+              category: 'Learning',
+              refined_tags: ['Rust异步', '并发架构'],
+              one_line_essence: '系统梳理了零拷贝与并发调度的关键权衡，论证密度高。',
+              digestion_tip: '适合留出整块时间细读消化。',
+            }),
+          },
+        }));
+      });
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  const ollamaPort = await listen(ollamaStub);
+  try {
+    await page.locator('[data-testid="llm-provider-switch"] button').nth(1).click();
+    await page.getByTestId('llm-base-url').fill(`http://127.0.0.1:${ollamaPort}`);
+    await page.getByTestId('llm-model').fill('qwen2.5:3b');
+    await page.getByTestId('save-llm-config').click();
+    await until(async () => (await page.getByTestId('llm-status-msg').textContent()).includes('已保存'), 'AI nutritionist local Ollama config saved');
+    await page.getByTestId('batch-nutrition').click();
+    await until(async () => (await page.getByTestId('llm-status-msg').textContent()).includes('新生成'), 'AI nutritionist batch enrichment completed');
+    await page.screenshot({ path: path.join(artifacts, 'nutrition-prefs.png') });
+    await hideSettings();
+    await page.getByTestId('records-toggle').click();
+    await drawer.waitFor({ state: 'visible' });
+    await drawer.getByTestId('nutrition-trigger').first().click();
+    await until(async () => (await drawer.getByTestId('nutrition-facts-card').textContent()).includes('系统梳理了零拷贝'), 'Nutrition Facts Card rendered in drawer');
+    await page.screenshot({ path: path.join(artifacts, 'nutrition-drawer.png') });
+    await page.getByTestId('drawer-close').click();
+    await drawer.waitFor({ state: 'hidden' });
+    pass('Optional local Ollama AI Nutritionist enriches records and unfolds Nutrition Facts Card in drawer');
+  } finally {
+    await close(ollamaStub);
+  }
 
   const extOrigin = 'chrome-extension://' + 'a'.repeat(32);
   const verifier = randomBytes(32).toString('base64url');

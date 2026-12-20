@@ -5,6 +5,7 @@ import {
   librarySummary, analysisHistory, importAcknowledgement, parseTimezoneOffsetMinutes,
   formatDwellDuration, attentionSummary, rankedSearchResults, similarItemsList,
   inferenceEngineStatus, reindexAcknowledgement, pendingPairingsList,
+  isMediaConsumptionUrl, classifyDigestionTier,
 } from '../src/dashboard-data.js'
 
 const day = (date, values = {}) => ({ date, count: 5, repeat_ratio: 0, positive_ratio: 1, negative_ratio: 0, neutral_ratio: 0, ...values })
@@ -196,4 +197,38 @@ test('attentionSummary, formatDwellDuration, rankedSearchResults and similarItem
   assert.equal(pending.length, 1)
   assert.equal(pending[0].verificationCode, '482-917')
   assert.throws(() => pendingPairingsList({ pending: 'bad' }))
+})
+
+test('dual-modal digestion classifier distinguishes video/podcast watch pages from text articles honestly', () => {
+  assert.equal(isMediaConsumptionUrl('https://www.bilibili.com/video/BV1xx411c7mD/'), true)
+  assert.equal(isMediaConsumptionUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), true)
+  assert.equal(isMediaConsumptionUrl('https://www.xiaoyuzhoufm.com/episode/66a1b2c3'), true)
+  assert.equal(isMediaConsumptionUrl('https://zhuanlan.zhihu.com/p/123456'), false)
+  assert.equal(isMediaConsumptionUrl('https://www.youtube.com/watch'), false)
+
+  // 15-minute video watched at 25% viewport scroll (above comment fold) is 'deep', never false 'continue'
+  assert.equal(
+    classifyDigestionTier({ url: 'https://www.bilibili.com/video/BV1xx411c7mD', dwellMs: 900_000, scrollPct: 25 }),
+    'deep'
+  )
+  // 60s short video clip at 20% scroll is 'steady', not false 'continue'
+  assert.equal(
+    classifyDigestionTier({ url: 'https://www.youtube.com/watch?v=abc12345', dwellMs: 60_000, scrollPct: 20 }),
+    'steady'
+  )
+  // 8s rapid video swipe is 'skim'
+  assert.equal(
+    classifyDigestionTier({ url: 'https://www.bilibili.com/video/BV1short', dwellMs: 8_000, scrollPct: 10 }),
+    'skim'
+  )
+  // Text article paused at 45% after 90s is genuinely 'continue'
+  assert.equal(
+    classifyDigestionTier({ url: 'https://zhuanlan.zhihu.com/p/123456', dwellMs: 90_000, scrollPct: 45 }),
+    'continue'
+  )
+  // Long text article read for 6 minutes with 52% scroll (tall comment footer) is 'deep'
+  assert.equal(
+    classifyDigestionTier({ url: 'https://arxiv.org/html/2604.0001', dwellMs: 360_000, scrollPct: 52 }),
+    'deep'
+  )
 })
