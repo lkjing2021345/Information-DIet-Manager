@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .local_analysis_pipeline import classify_items_categories
+from .taste_curation import enrich_items_with_curation, summarize_feed_snacking
 
 try:
     import numpy as _np
@@ -222,45 +223,98 @@ def compute_cognitive_metabolism(
             },
         }
 
-    # 1. Measured Attention Rings + 24-Hour Circadian Visits
-    visit_agg = conn.execute(
-        """
-        SELECT
-            COUNT(*) AS total_visits,
-            COALESCE(SUM(CASE WHEN active_dwell_ms > 0 THEN 1 ELSE 0 END), 0) AS measured_visits,
-            COALESCE(SUM(active_dwell_ms), 0) AS total_dwell_ms,
-            COALESCE(SUM(CASE
-                WHEN active_dwell_ms >= 90000 OR (active_dwell_ms >= 45000 AND COALESCE(max_scroll_pct, 0) >= 60)
-                THEN active_dwell_ms ELSE 0 END), 0) AS deep_dwell_ms,
-            COALESCE(SUM(CASE
-                WHEN active_dwell_ms >= 90000 OR (active_dwell_ms >= 45000 AND COALESCE(max_scroll_pct, 0) >= 60)
-                THEN 1 ELSE 0 END), 0) AS deep_visits,
-            COALESCE(SUM(CASE WHEN active_dwell_ms > 0 AND active_dwell_ms < 15000 THEN 1 ELSE 0 END), 0) AS shallow_visits
-        FROM page_visits
-        WHERE visited_at >= ? AND visited_at <= ?
-        """,
-        (cutoff_ms, current_ms),
-    ).fetchone()
+    # 1. Measured Attention Rings + Dual-Ledger Feed Snacking + Previous-Window Delta
+    def _query_visit_window(start_ts: int, end_ts: int) -> tuple[int, int, int, int, int, int]:
+        agg = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_visits,
+                COALESCE(SUM(CASE WHEN active_dwell_ms > 0 THEN 1 ELSE 0 END), 0) AS measured_visits,
+                COALESCE(SUM(active_dwell_ms), 0) AS total_dwell_ms,
+                COALESCE(SUM(CASE
+                    WHEN active_dwell_ms >= 90000 OR (active_dwell_ms >= 45000 AND COALESCE(max_scroll_pct, 0) >= 60)
+                    THEN active_dwell_ms ELSE 0 END), 0) AS deep_dwell_ms,
+                COALESCE(SUM(CASE
+                    WHEN active_dwell_ms >= 90000 OR (active_dwell_ms >= 45000 AND COALESCE(max_scroll_pct, 0) >= 60)
+                    THEN 1 ELSE 0 END), 0) AS deep_visits,
+                COALESCE(SUM(CASE WHEN active_dwell_ms > 0 AND active_dwell_ms < 15000 THEN 1 ELSE 0 END), 0) AS shallow_visits
+            FROM page_visits
+            WHERE visited_at >= ? AND visited_at <= ?
+            """,
+            (start_ts, end_ts),
+        ).fetchone()
+        return (
+            int(agg["total_visits"] or 0),
+            int(agg["measured_visits"] or 0),
+            int(agg["total_dwell_ms"] or 0),
+            int(agg["deep_dwell_ms"] or 0),
+            int(agg["deep_visits"] or 0),
+            int(agg["shallow_visits"] or 0),
+        )
 
-    total_visits = int(visit_agg["total_visits"] or 0)
-    measured_visits = int(visit_agg["measured_visits"] or 0)
-    total_dwell_ms = int(visit_agg["total_dwell_ms"] or 0)
-    deep_dwell_ms = int(visit_agg["deep_dwell_ms"] or 0)
-    deep_visits = int(visit_agg["deep_visits"] or 0)
-    shallow_visits = int(visit_agg["shallow_visits"] or 0)
+    def _compute_ring_rates(
+        v_measured: int,
+        v_dwell: int,
+        v_deep_dwell: int,
+        v_shallow: int,
+        f_sessions: int,
+        f_dwell: int,
+    ) -> tuple[float | None, float | None, float | None]:
+        combined_sessions = v_measured + f_sessions
+        combined_dwell = v_dwell + f_dwell
+        if combined_sessions > 0 and combined_dwell > 0:
+            d_pct = round(min(100.0, (v_deep_dwell / combined_dwell) * 100.0), 1)
+            r_pct = round(((v_shallow + f_sessions) / combined_sessions) * 100.0, 1)
+            c_pct = round(max(0.0, 100.0 - r_pct), 1)
+            return d_pct, r_pct, c_pct
+        return None, None, None
 
-    if measured_visits > 0:
-        deep_signal_pct: float | None = round(min(100.0, (deep_dwell_ms / total_dwell_ms) * 100.0), 1)
-        rapid_switch_pct: float | None = round((shallow_visits / measured_visits) * 100.0, 1)
-        focus_calm_pct: float | None = round(max(0.0, 100.0 - rapid_switch_pct), 1)
+    total_visits, measured_visits, total_dwell_ms, deep_dwell_ms, deep_visits, shallow_visits = (
+        _query_visit_window(cutoff_ms, current_ms)
+    )
+    feed_summary = summarize_feed_snacking(
+        db_path,
+        from_ts=cutoff_ms,
+        to_ts=current_ms,
+        tz_offset_minutes=tz_offset_minutes,
+    )
+    feed_dwell_ms = int(feed_summary["total_dwell_ms"] or 0)
+    feed_sessions_count = int(feed_summary["session_count"] or 0)
+
+    deep_signal_pct, rapid_switch_pct, focus_calm_pct = _compute_ring_rates(
+        measured_visits, total_dwell_ms, deep_dwell_ms, shallow_visits, feed_sessions_count, feed_dwell_ms
+    )
+
+    prev_from_ms = cutoff_ms - clamped_days * 86_400_000
+    prev_to_ms = cutoff_ms - 1
+    _, prev_measured, prev_dwell, prev_deep_dwell, _, prev_shallow = _query_visit_window(prev_from_ms, prev_to_ms)
+    prev_feed = summarize_feed_snacking(db_path, from_ts=prev_from_ms, to_ts=prev_to_ms, tz_offset_minutes=tz_offset_minutes)
+    prev_feed_dwell = int(prev_feed["total_dwell_ms"] or 0)
+    prev_feed_sessions = int(prev_feed["session_count"] or 0)
+    prev_deep_pct, _, prev_calm_pct = _compute_ring_rates(
+        prev_measured, prev_dwell, prev_deep_dwell, prev_shallow, prev_feed_sessions, prev_feed_dwell
+    )
+
+    if prev_deep_pct is not None and deep_signal_pct is not None and focus_calm_pct is not None and prev_calm_pct is not None:
+        window_delta: dict[str, Any] = {
+            "has_baseline": True,
+            "deep_pct_delta": round(deep_signal_pct - prev_deep_pct, 1),
+            "focus_calm_delta": round(focus_calm_pct - prev_calm_pct, 1),
+            "feed_dwell_delta_ms": feed_dwell_ms - prev_feed_dwell,
+            "prev_measured_visits": prev_measured + prev_feed_sessions,
+        }
     else:
-        deep_signal_pct = None
-        rapid_switch_pct = None
-        focus_calm_pct = None
+        window_delta = {
+            "has_baseline": False,
+            "deep_pct_delta": None,
+            "focus_calm_delta": None,
+            "feed_dwell_delta_ms": None,
+            "prev_measured_visits": 0,
+        }
 
-    # 2. Circadian 24h buckets (items + visits)
+    # 2. Circadian 24h buckets (items + visits + portal feed snacking)
     circadian = [
-        {"hour": h, "item_count": 0, "visit_count": 0, "dwell_ms": 0, "deep_dwell_ms": 0}
+        {"hour": h, "item_count": 0, "visit_count": 0, "dwell_ms": 0, "deep_dwell_ms": 0, "feed_dwell_ms": 0}
         for h in range(24)
     ]
     item_hour_rows = conn.execute(
@@ -298,6 +352,11 @@ def compute_cognitive_metabolism(
             circadian[hr]["visit_count"] = int(row["v_cnt"] or 0)
             circadian[hr]["dwell_ms"] = int(row["d_ms"] or 0)
             circadian[hr]["deep_dwell_ms"] = int(row["deep_ms"] or 0)
+    for hr_key, f_ms in (feed_summary.get("hourly_dwell_ms") or {}).items():
+        hr = int(hr_key)
+        if 0 <= hr < 24 and int(f_ms or 0) > 0:
+            circadian[hr]["feed_dwell_ms"] = int(f_ms)
+            circadian[hr]["dwell_ms"] += int(f_ms)
 
     # 3. Load window items + 256-d embeddings for Perspective Entropy & Constellation
     window_rows = conn.execute(
@@ -507,6 +566,9 @@ def compute_cognitive_metabolism(
                 (target_dim,),
             ).fetchall()
 
+            curation_by_id = enrich_items_with_curation(
+                db_path, [int(r["id"]) for r in archive_rows]
+            )
             scored_gems: list[tuple[float, dict[str, Any]]] = []
             for row in archive_rows:
                 cand_id = int(row["id"])
@@ -525,7 +587,8 @@ def compute_cognitive_metabolism(
                 if best_sim < 0.26:
                     continue
                 dwell_ms = int(row["dwell_ms"] or 0)
-                depth_bonus = 1.0 + 0.12 * math.log1p(dwell_ms / 10000.0)
+                is_starred = bool(curation_by_id.get(cand_id, {}).get("starred"))
+                depth_bonus = (1.0 + 0.12 * math.log1p(dwell_ms / 10000.0)) * (1.18 if is_starred else 1.0)
                 rank_score = best_sim * depth_bonus
                 scored_gems.append((
                     rank_score,
@@ -540,6 +603,7 @@ def compute_cognitive_metabolism(
                         "anchor_title": best_anchor_title,
                         "dwell_ms": dwell_ms,
                         "scroll_pct": int(row["scroll_pct"]) if row["scroll_pct"] is not None else None,
+                        "starred": is_starred,
                     },
                 ))
             scored_gems.sort(key=lambda item: item[0], reverse=True)
@@ -556,8 +620,9 @@ def compute_cognitive_metabolism(
                 "target": active_mode["targets"]["target_deep_pct"],
                 "provenance": "measured_visits",
                 "total_visits": total_visits,
-                "total_dwell_ms": total_dwell_ms,
+                "total_dwell_ms": total_dwell_ms + feed_dwell_ms,
                 "deep_dwell_ms": deep_dwell_ms,
+                "feed_dwell_ms": feed_dwell_ms,
             },
             "focus_calm": {
                 "score": focus_calm_pct,
@@ -565,6 +630,7 @@ def compute_cognitive_metabolism(
                 "target": round(100.0 - active_mode["targets"]["max_rapid_switch_pct"], 1),
                 "provenance": "measured_visits",
                 "shallow_visits": shallow_visits,
+                "feed_sessions": feed_sessions_count,
             },
             "perspective_entropy": {
                 "score": perspective_entropy_pct,
@@ -584,4 +650,11 @@ def compute_cognitive_metabolism(
             "edges": constellation_edges,
         },
         "serendipity": serendipity_gems,
+        "feed_snacking": {
+            "total_dwell_ms": feed_dwell_ms,
+            "session_count": feed_sessions_count,
+            "scroll_bursts": int(feed_summary.get("scroll_bursts") or 0),
+            "top_hosts": list(feed_summary.get("top_hosts") or []),
+        },
+        "window_delta": window_delta,
     }
